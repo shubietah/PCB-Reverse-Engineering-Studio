@@ -12,11 +12,12 @@ class SchemaTests(unittest.TestCase):
         for r in ['R1', 'U1', 'C1']:
             core.add_part(self.p, r, 'unknown', '', 'front', .2, .3, ['1', '2'])
 
-    def test_v1_demo_migrates_and_round_trips(self):
-        p = core.load(ROOT / 'examples' / 'demo_board')
+    def test_v1_project_migrates_and_round_trips(self):
+        p = core.validate(json.loads((ROOT / 'tests' / 'fixtures' / 'v1_project.json').read_text(encoding='utf-8')))
         self.assertEqual(p['version'], core.SCHEMA_VERSION)
         self.assertTrue(all(e['source'] == 'manual' and e['id'] for e in p['connections']))
-        self.assertEqual(p['audit'][-1]['action'], 'migrate')
+        self.assertEqual([a['detail'] for a in p['audit'] if a['action'] == 'migrate'], ['schema 1 -> 2', 'schema 2 -> 3'])
+        self.assertEqual(p['view']['back'], {'rotation': 0, 'mirror': False})
         with tempfile.TemporaryDirectory() as d:
             core.save(p, d)
             self.assertEqual(core.load(d), p)

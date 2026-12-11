@@ -20,8 +20,9 @@ Endpoints that appear in no electrical record are reported as unresolved.
 import json, re, math, csv, html, os, uuid, hashlib, datetime, tempfile
 from pathlib import Path
 from collections import defaultdict
+from . import geometry
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 STATES = ('inferred', 'visual', 'electrical', 'unknown', 'rejected')
 STATE_LABELS = {
     'electrical': 'verified (electrical)',
@@ -49,7 +50,9 @@ def new_id():
 
 def new_project(name='Untitled'):
     return {'version': SCHEMA_VERSION, 'name': str(name), 'images': {}, 'image_meta': {}, 'parts': {},
-            'connections': [], 'measurements': [], 'notes': '', 'ai_reviews': [], 'audit': []}
+            'connections': [], 'measurements': [], 'notes': '', 'ai_reviews': [], 'audit': [],
+            'landmarks': [], 'calibration': {}, 'registration': None,
+            'view': {s: {'rotation': 0, 'mirror': False} for s in SIDES}}
 
 
 def finite(x):
@@ -99,6 +102,65 @@ def delete_part(p, ref):
     p['connections'] = [e for e in p['connections'] if not touches(e)]
     p['measurements'] = [m for m in p['measurements'] if not touches(m)]
     log(p, 'delete_part', f'{ref}; removed {len(removed)} connection records')
+
+
+def _rewrite_ref(rec, old, new):
+    for k in ('a', 'b'):
+        r, pin = rec[k].split(':', 1)
+        if r == old:
+            rec[k] = f'{new}:{pin}'
+
+
+def edit_part(p, ref, kind=None, mark=None, new_ref=None, pins=None):
+    """Edit component attributes. Pins may be added or renamed only if the
+    removed pins carry no connection or measurement records."""
+    if ref not in p['parts']:
+        raise ValueError('Unknown component')
+    c = p['parts'][ref]
+    changes = []
+    if pins is not None:
+        _, pins, _, _ = _check_part(ref, c['side'], c['x'], c['y'], pins)
+        removed = set(c['pins']) - set(pins)
+        used = {rec[k] for rec in p['connections'] + p['measurements'] for k in ('a', 'b')}
+        busy = sorted(f'{ref}:{x}' for x in removed if f'{ref}:{x}' in used)
+        if busy:
+            raise ValueError('Delete the records that use these pins first: ' + ', '.join(busy))
+        c['pins'] = {v: c['pins'].get(v) for v in pins}
+        changes.append('pins=' + ','.join(pins))
+    if kind is not None and kind != c['kind']:
+        changes.append(f'kind {c["kind"]!r}->{kind!r}'); c['kind'] = str(kind)
+    if mark is not None and mark != c['mark']:
+        changes.append(f'mark {c["mark"]!r}->{mark!r}'); c['mark'] = str(mark)
+    if new_ref is not None and new_ref.strip().upper() != ref:
+        new, *_ = _check_part(new_ref, c['side'], c['x'], c['y'], list(c['pins']))
+        if new in p['parts']:
+            raise ValueError('Reference already used')
+        p['parts'] = {(new if k == ref else k): v for k, v in p['parts'].items()}
+        for rec in p['connections'] + p['measurements']:
+            _rewrite_ref(rec, ref, new)
+        changes.append(f'ref {ref}->{new}'); ref = new
+    if changes:
+        log(p, 'edit_part', f'{ref}: ' + '; '.join(changes))
+    return ref
+
+
+def move_part(p, ref, x, y):
+    c = p['parts'][ref]
+    _check_part(ref, c['side'], x, y, list(c['pins']))
+    c['x'], c['y'] = finite(x), finite(y)
+    log(p, 'move_part', f'{ref} -> ({c["x"]:.5f}, {c["y"]:.5f})')
+
+
+def set_pin_position(p, ref, pin, pos):
+    c = p['parts'].get(ref)
+    if not c or pin not in c['pins']:
+        raise ValueError('Unknown pin')
+    if pos is not None:
+        pos = [finite(pos[0]), finite(pos[1])]
+        if not all(0 <= v <= 1 for v in pos):
+            raise ValueError('Coordinates outside image')
+    c['pins'][pin] = pos
+    log(p, 'set_pin_position', f'{ref}:{pin} -> {pos}')
 
 
 def endpoints(p):
@@ -182,7 +244,21 @@ def record_image(p, side, folder, filename, width, height, original_name=''):
     p['images'][side] = filename
     p['image_meta'][side] = {'sha256': sha256_file(path), 'width': int(width), 'height': int(height),
                              'original_name': Path(original_name).name, 'imported': now()}
+    if 'calibration' in p and p['calibration'].pop(side, None):
+        log(p, 'calibration_invalidated', f'{side} image replaced')
+    if 'landmarks' in p:
+        for lm in p['landmarks']:
+            lm[side] = None
+        _invalidate_registration(p, f'{side} image replaced')
     log(p, 'import_image', f'{side} {filename} sha256={p["image_meta"][side]["sha256"]} from {Path(original_name).name}')
+
+
+def backfill_image_meta(p, folder, side, width, height):
+    """Record hash and size for an image imported by an older version (no invalidation)."""
+    name = p['images'][side]
+    p['image_meta'][side] = {'sha256': sha256_file(Path(folder) / name), 'width': int(width), 'height': int(height),
+                             'original_name': '', 'imported': None}
+    log(p, 'backfill_image_meta', f'{side} {name} sha256={p["image_meta"][side]["sha256"]} {width}x{height}')
 
 
 def verify_images(p, folder):
@@ -196,6 +272,138 @@ def verify_images(p, folder):
         elif meta and meta.get('sha256') and sha256_file(path) != meta['sha256']:
             problems.append(f'{side}: {name} changed since import (SHA-256 mismatch)')
     return problems
+
+
+# --- landmarks, calibration and registration --------------------------------
+
+def _norm_point(pos):
+    if pos is None:
+        return None
+    x, y = finite(pos[0]), finite(pos[1])
+    if not (0 <= x <= 1 and 0 <= y <= 1):
+        raise ValueError('Coordinates outside image')
+    return [x, y]
+
+
+def _invalidate_registration(p, why):
+    if p.get('registration'):
+        p['registration'] = None
+        log(p, 'registration_invalidated', why)
+
+
+def add_landmark(p, label, front=None, back=None):
+    label = str(label).strip()
+    if not label or len(label) > 40:
+        raise ValueError('Landmark label required (e.g. mounting hole, via near U1 pin 1)')
+    lm = {'id': new_id(), 'label': label, 'front': _norm_point(front), 'back': _norm_point(back)}
+    p['landmarks'].append(lm)
+    log(p, 'add_landmark', f'{lm["id"]} {label}')
+    return lm['id']
+
+
+def set_landmark(p, lid, side, pos):
+    if side not in SIDES:
+        raise ValueError('Invalid side')
+    for lm in p['landmarks']:
+        if lm['id'] == lid:
+            lm[side] = _norm_point(pos)
+            log(p, 'set_landmark', f'{lid} {lm["label"]} {side} -> {lm[side]}')
+            _invalidate_registration(p, 'landmark moved')
+            return
+    raise ValueError('Unknown landmark')
+
+
+def delete_landmark(p, lid):
+    before = len(p['landmarks'])
+    p['landmarks'] = [lm for lm in p['landmarks'] if lm['id'] != lid]
+    if len(p['landmarks']) == before:
+        raise ValueError('Unknown landmark')
+    log(p, 'delete_landmark', lid)
+    _invalidate_registration(p, 'landmark deleted')
+
+
+def image_size(p, side):
+    meta = p['image_meta'].get(side) or {}
+    w, h = meta.get('width'), meta.get('height')
+    if not w or not h:
+        raise ValueError(f'Image size for {side} side unknown; import or re-open the {side} photo')
+    return int(w), int(h)
+
+
+def to_px(p, side, pos):
+    w, h = image_size(p, side)
+    return (pos[0] * w, pos[1] * h)
+
+
+def to_norm(p, side, px):
+    w, h = image_size(p, side)
+    return (px[0] / w, px[1] / h)
+
+
+def set_calibration(p, side, a, b, distance_mm):
+    """Scale from two image points a known physical distance apart (e.g. connector pitch, caliper measurement)."""
+    a, b = _norm_point(a), _norm_point(b)
+    d = finite(distance_mm)
+    if d <= 0:
+        raise ValueError('Distance must be positive')
+    pa, pb = to_px(p, side, a), to_px(p, side, b)
+    px = math.hypot(pa[0] - pb[0], pa[1] - pb[1])
+    if px < 5:
+        raise ValueError('Calibration points must be at least 5 pixels apart; use the longest known distance available')
+    p['calibration'][side] = {'mm_per_px': d / px, 'a': a, 'b': b, 'distance_mm': d, 'pixels': px, 'time': now()}
+    log(p, 'set_calibration', f'{side}: {d} mm over {px:.1f} px = {d/px:.5f} mm/px')
+    return d / px
+
+
+def mm_per_px(p, side):
+    c = p['calibration'].get(side)
+    if c:
+        return c['mm_per_px']
+    r = p.get('registration')
+    # Derive the other side's scale through the registration if only one side is calibrated.
+    if r and side == 'back' and 'front' in p['calibration']:
+        return p['calibration']['front']['mm_per_px'] * r['scale']
+    if r and side == 'front' and 'back' in p['calibration']:
+        return p['calibration']['back']['mm_per_px'] / r['scale']
+    return None
+
+
+def compute_registration(p, model='similarity'):
+    """Fit a back-image -> front-image pixel transform from paired landmarks and quantify its error."""
+    pairs = [lm for lm in p['landmarks'] if lm['front'] and lm['back']]
+    src = [to_px(p, 'back', lm['back']) for lm in pairs]
+    dst = [to_px(p, 'front', lm['front']) for lm in pairs]
+    a = geometry.assess(src, dst, model)
+    reg = {'model': model, 'matrix': a['matrix'], 'n': len(pairs), 'rms_px': a['rms'], 'max_px': a['max'],
+           'loo_rms_px': a['loo_rms'], 'mirrored': a['mirrored'], 'scale': a['scale'], 'rotation_deg': a['rotation_deg'],
+           'residuals': {lm['id']: r for lm, r in zip(pairs, a['residuals'])}, 'time': now()}
+    mm = mm_per_px(dict(p, registration=None), 'front')
+    reg['rms_mm'] = reg['rms_px'] * mm if mm else None
+    reg['loo_rms_mm'] = reg['loo_rms_px'] * mm if mm and reg['loo_rms_px'] is not None else None
+    p['registration'] = reg
+    log(p, 'compute_registration', f'{model} n={reg["n"]} rms={reg["rms_px"]:.2f}px max={reg["max_px"]:.2f}px loo={reg["loo_rms_px"]} mirrored={reg["mirrored"]}')
+    return reg
+
+
+def map_point(p, from_side, to_side, pos):
+    """Map a normalised point between sides using the registration. Returns None if unavailable."""
+    if from_side == to_side:
+        return list(pos)
+    r = p.get('registration')
+    if not r:
+        return None
+    m = r['matrix'] if from_side == 'back' else geometry.invert(r['matrix'])
+    return list(to_norm(p, to_side, geometry.apply(m, to_px(p, from_side, pos))))
+
+
+def set_view(p, side, rotation=None, mirror=None):
+    v = p['view'][side]
+    if rotation is not None:
+        if rotation % 90:
+            raise ValueError('Rotation must be a multiple of 90 degrees')
+        v['rotation'] = int(rotation) % 360
+    if mirror is not None:
+        v['mirror'] = bool(mirror)
 
 
 # --- graph ----------------------------------------------------------------
@@ -247,6 +455,11 @@ def migrate(data):
         data.setdefault('image_meta', {})
         data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 1 -> 2'})
         data['version'] = v = 2
+    if v == 2:
+        data.setdefault('landmarks', []); data.setdefault('calibration', {}); data.setdefault('registration', None)
+        data.setdefault('view', {s: {'rotation': 0, 'mirror': False} for s in SIDES})
+        data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 2 -> 3'})
+        data['version'] = v = 3
     if v != SCHEMA_VERSION:
         raise ValueError(f'Unsupported project version: {v!r}')
     return data
@@ -282,8 +495,26 @@ def validate(p):
             raise ValueError('Invalid measurement record')
         q['measurements'].append({'id': str(m['id']), 'a': m['a'], 'b': m['b'], 'mode': str(m['mode']), 'value': finite(m['value']),
                                   'unit': str(m['unit']), 'conditions': str(m['conditions']), 'created': m.get('created')})
-    for key in ('images', 'image_meta', 'notes', 'ai_reviews', 'audit'):
+    for key in ('images', 'image_meta', 'notes', 'ai_reviews', 'audit', 'calibration', 'registration'):
         q[key] = p.get(key, q[key])
+    lids = set()
+    for lm in p.get('landmarks', []):
+        if lm['id'] in lids or not str(lm['label']).strip():
+            raise ValueError('Invalid landmark')
+        lids.add(lm['id'])
+        q['landmarks'].append({'id': str(lm['id']), 'label': str(lm['label']), 'front': _norm_point(lm.get('front')), 'back': _norm_point(lm.get('back'))})
+    for side in SIDES:
+        v = p.get('view', {}).get(side, {})
+        rot = int(v.get('rotation', 0))
+        if rot not in (0, 90, 180, 270):
+            raise ValueError('Invalid view rotation')
+        q['view'][side] = {'rotation': rot, 'mirror': bool(v.get('mirror', False))}
+    for side, c in q['calibration'].items():
+        if side not in SIDES or not finite(c['mm_per_px']) > 0:
+            raise ValueError('Invalid calibration')
+    r = q['registration']
+    if r is not None and (len(r['matrix']) != 2 or any(len(row) != 3 for row in r['matrix']) or not all(math.isfinite(float(v)) for row in r['matrix'] for v in row)):
+        raise ValueError('Invalid registration matrix')
     for side, path in q['images'].items():
         if side not in SIDES or not isinstance(path, str) or Path(path).name != path or path in ('', '.', '..'):
             raise ValueError('Unsafe project image path')

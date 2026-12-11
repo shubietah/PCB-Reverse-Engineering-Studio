@@ -1,8 +1,25 @@
 {
-  "version": 1,
+  "version": 3,
   "name": "Synthetic training board",
   "images": {
-    "front": "front.png"
+    "front": "front.png",
+    "back": "back.png"
+  },
+  "image_meta": {
+    "front": {
+      "sha256": "d25356a5fb1d69c86156da7735d0e30f961f6e932a2d85afc2351506abda32aa",
+      "width": 1320,
+      "height": 840,
+      "original_name": "front.png",
+      "imported": null
+    },
+    "back": {
+      "sha256": "587556866b113037ac6766809bb6a2908342134713b6fb9a23f0e5215c2d730e",
+      "width": 1340,
+      "height": 900,
+      "original_name": "back.png",
+      "imported": null
+    }
   },
   "parts": {
     "C1": {
@@ -63,25 +80,174 @@
   },
   "connections": [
     {
+      "id": "demo-c1",
       "a": "C1:1",
       "b": "U1:1",
       "state": "electrical",
-      "evidence": "Synthetic test fixture only; not physical measurement"
+      "evidence": "Synthetic test fixture only; not physical measurement",
+      "source": "manual",
+      "created": null,
+      "history": []
     },
     {
+      "id": "demo-c2",
       "a": "U1:2",
       "b": "R1:1",
       "state": "visual",
-      "evidence": "Synthetic illustration"
+      "evidence": "Synthetic illustration: continuous trace visible on front photo",
+      "source": "manual",
+      "created": null,
+      "history": []
     },
     {
+      "id": "demo-c3",
       "a": "C1:2",
       "b": "R1:2",
       "state": "inferred",
-      "evidence": "Synthetic candidate"
+      "evidence": "Synthetic candidate: no visible trace; topology guess only",
+      "source": "manual",
+      "created": null,
+      "history": []
+    },
+    {
+      "id": "demo-c4",
+      "a": "U1:3",
+      "b": "C1:2",
+      "state": "unknown",
+      "evidence": "Synthetic example: path hidden under U1 body; not yet measured",
+      "source": "manual",
+      "created": null,
+      "history": []
     }
   ],
   "measurements": [],
-  "notes": "Synthetic demo; all data illustrative.",
-  "ai_reviews": []
+  "notes": "Synthetic demo; all data illustrative. Not a real board or physical measurement.",
+  "ai_reviews": [],
+  "audit": [
+    {
+      "time": null,
+      "action": "generated",
+      "detail": "scripts/make_demo_board.py"
+    }
+  ],
+  "landmarks": [
+    {
+      "id": "demo-l1",
+      "label": "Mounting hole 1",
+      "front": [
+        0.045454545454545456,
+        0.07142857142857142
+      ],
+      "back": [
+        0.8936349129943716,
+        0.19219144437763175
+      ]
+    },
+    {
+      "id": "demo-l2",
+      "label": "Mounting hole 2",
+      "front": [
+        0.9545454545454546,
+        0.07142857142857142
+      ],
+      "back": [
+        0.08962806651630428,
+        0.10848367588468141
+      ]
+    },
+    {
+      "id": "demo-l3",
+      "label": "Mounting hole 3",
+      "front": [
+        0.9545454545454546,
+        0.9285714285714286
+      ],
+      "back": [
+        0.055895085183324277,
+        0.8267297920717548
+      ]
+    },
+    {
+      "id": "demo-l4",
+      "label": "Mounting hole 4",
+      "front": [
+        0.045454545454545456,
+        0.9285714285714286
+      ],
+      "back": [
+        0.8599019316613915,
+        0.9104375605647052
+      ]
+    },
+    {
+      "id": "demo-l5",
+      "label": "Via near U1",
+      "front": [
+        0.30303030303030304,
+        0.47619047619047616
+      ],
+      "back": [
+        0.6499035097516787,
+        0.5076460203929695
+      ]
+    }
+  ],
+  "calibration": {
+    "front": {
+      "mm_per_px": 0.05,
+      "a": [
+        0.045454545454545456,
+        0.07142857142857142
+      ],
+      "b": [
+        0.9545454545454546,
+        0.07142857142857142
+      ],
+      "distance_mm": 60.0,
+      "pixels": 1200.0,
+      "time": null
+    }
+  },
+  "registration": {
+    "model": "similarity",
+    "matrix": [
+      [
+        -1.1084045002886938,
+        -0.07750719304902814,
+        1400.6886027421697
+      ],
+      [
+        -0.07750719304902814,
+        1.1084045002886938,
+        -38.91067649811578
+      ]
+    ],
+    "n": 5,
+    "rms_px": 1.537138960314901e-13,
+    "max_px": 2.5421149729252077e-13,
+    "loo_rms_px": 1.6910320005812896e-13,
+    "mirrored": true,
+    "scale": 1.1111111111111114,
+    "rotation_deg": 4.000000000000002,
+    "residuals": {
+      "demo-l1": 2.31335954426011e-13,
+      "demo-l2": 0.0,
+      "demo-l3": 0.0,
+      "demo-l4": 0.0,
+      "demo-l5": 2.5421149729252077e-13
+    },
+    "time": null,
+    "rms_mm": 7.685694801574505e-15,
+    "loo_rms_mm": 8.455160002906449e-15
+  },
+  "view": {
+    "front": {
+      "rotation": 0,
+      "mirror": false
+    },
+    "back": {
+      "rotation": 0,
+      "mirror": false
+    }
+  }
 }

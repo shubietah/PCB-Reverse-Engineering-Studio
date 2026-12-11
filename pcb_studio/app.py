@@ -1,241 +1,702 @@
+"""Tkinter desktop workbench. All engineering logic lives in core.py / geometry.py."""
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
-import shutil, uuid, threading, json
+import uuid, threading, json
 from PIL import Image, ImageTk, ImageOps
-from . import core, ai
+from . import core, ai, geometry, __version__
+from .history import History
 from .setup import show_setup
+
+Image.MAX_IMAGE_PIXELS = 130_000_000
+MAX_IMPORT_PIXELS = 80_000_000
+STATE_COLOURS = {'electrical': '#53e59a', 'visual': '#efb74f', 'inferred': '#c79bff', 'unknown': '#9aa7a2'}
+MODES = {
+    'part': 'Click image to add a component',
+    'pin': 'Click image to locate a pin of the selected component',
+    'move': 'Click image to move the selected component marker',
+    'landmark': 'Click image to place the selected landmark on this side (or create a new one)',
+    'calibrate': 'Click two points a known distance apart',
+}
+
 
 class Studio(tk.Tk):
     def __init__(self):
-        super().__init__();self.title('PCB Reverse Engineering Studio | 0.2.0 Alpha');self.geometry('1350x840');self.minsize(1000,620)
-        self.p=core.new_project();self.folder=None;self.side=tk.StringVar(value='front');self.zoom=1.;self.photo=None;self.click_mode='part';self.dirty=False;self.busy=False
-        self.protocol('WM_DELETE_WINDOW',self.close_app)
-        self.style=ttk.Style(self);self.style.theme_use('clam');self.style.configure('TButton',padding=6);self.style.configure('Header.TLabel',font=('TkDefaultFont',18,'bold'),foreground='#155c42');self.style.configure('Treeview',rowheight=25)
-        menu=tk.Menu(self);help_menu=tk.Menu(menu,tearoff=False);help_menu.add_command(label='Setup & Downloads',command=lambda:show_setup(self));help_menu.add_command(label='Workflow',command=self.help);menu.add_cascade(label='Help',menu=help_menu);self.config(menu=menu)
-        top=ttk.Frame(self,padding=10);top.pack(fill='x');ttk.Label(top,text='PCB REVERSE ENGINEERING STUDIO',style='Header.TLabel').pack(side='left');ttk.Label(top,text='OPEN SOURCE / LOCAL FIRST',foreground='#55756a').pack(side='right')
-        bar=ttk.Frame(self,padding=(10,0,10,8));bar.pack(fill='x')
-        for t,f in [('New',self.new),('Open project',self.open),('Save',self.save),('Import photo',self.import_image),('Export',self.export),('Setup',lambda:show_setup(self)),('Help',self.help)]:ttk.Button(bar,text=t,command=f).pack(side='left',padx=2)
-        ttk.Label(bar,text='Side:').pack(side='left',padx=(20,5));cb=ttk.Combobox(bar,textvariable=self.side,values=['front','back'],state='readonly',width=8);cb.pack(side='left');cb.bind('<<ComboboxSelected>>',lambda e:self.redraw())
-        for t,f in [('−',lambda:self.scale(.8)),('+',lambda:self.scale(1.25)),('Fit',lambda:self.fit()),('OCR crop',self.ocr),('Trace candidates',self.trace_candidates)]:ttk.Button(bar,text=t,command=f).pack(side='left',padx=2)
-        pan=ttk.Panedwindow(self,orient='horizontal');pan.pack(fill='both',expand=True,padx=10,pady=(0,6));left=ttk.Frame(pan,padding=5);middle=ttk.Frame(pan);right=ttk.Frame(pan,padding=5);pan.add(left,weight=1);pan.add(middle,weight=4);pan.add(right,weight=2)
-        ttk.Label(left,text='PROJECT / COMPONENTS',font=('TkDefaultFont',11,'bold')).pack(anchor='w',pady=5)
-        self.title_label=ttk.Label(left,text='Untitled');self.title_label.pack(anchor='w')
-        self.parts=ttk.Treeview(left,columns=('kind','mark'),show='tree headings',selectmode='browse',height=14);self.parts.heading('#0',text='Ref');self.parts.heading('kind',text='Type');self.parts.heading('mark',text='Marking');self.parts.column('#0',width=55);self.parts.column('kind',width=83);self.parts.column('mark',width=100);self.parts.pack(fill='both',expand=True);self.parts.bind('<<TreeviewSelect>>',lambda e:self.redraw())
-        ttk.Button(left,text='Add component (click image)',command=lambda:self.set_mode('part')).pack(fill='x',pady=3);ttk.Button(left,text='Locate pin (click image)',command=lambda:self.set_mode('pin')).pack(fill='x',pady=3);ttk.Button(left,text='Delete selected component',command=self.delete_part).pack(fill='x',pady=3)
-        self.mode_label=ttk.Label(middle,text='Click PCB to add component',padding=5);self.mode_label.pack(fill='x')
-        cf=ttk.Frame(middle);cf.pack(fill='both',expand=True);self.canvas=tk.Canvas(cf,bg='#14251f',highlightthickness=0);xs=ttk.Scrollbar(cf,orient='horizontal',command=self.canvas.xview);ys=ttk.Scrollbar(cf,orient='vertical',command=self.canvas.yview);self.canvas.configure(xscrollcommand=xs.set,yscrollcommand=ys.set);xs.pack(side='bottom',fill='x');ys.pack(side='right',fill='y');self.canvas.pack(fill='both',expand=True);self.canvas.bind('<Button-1>',self.click);self.canvas.bind('<ButtonPress-2>',lambda e:self.canvas.scan_mark(e.x,e.y));self.canvas.bind('<B2-Motion>',lambda e:self.canvas.scan_dragto(e.x,e.y,gain=1));self.canvas.bind('<Configure>',lambda e:self.redraw())
-        nb=ttk.Notebook(right);nb.pack(fill='both',expand=True);nt=ttk.Frame(nb,padding=7);mt=ttk.Frame(nb,padding=7);at=ttk.Frame(nb,padding=7);nb.add(nt,text='Nets');nb.add(mt,text='Measurements');nb.add(at,text='AI assistant')
-        self.net_tree=ttk.Treeview(nt,columns=('state',),show='tree headings',height=12);self.net_tree.heading('#0',text='Connection');self.net_tree.heading('state',text='Evidence');self.net_tree.column('#0',width=190);self.net_tree.column('state',width=90);self.net_tree.pack(fill='both',expand=True)
-        for t,f in [('Add connection',self.connection),('Change evidence state…',self.change_state),('Delete selected connection',self.delete_connection),('View verified nets',self.show_nets),('Connectivity report',self.show_report)]:ttk.Button(nt,text=t,command=f).pack(fill='x',pady=3)
-        ttk.Label(nt,text='Only verified (electrical) links merge nets.\nVisual, inferred and unknown records stay separate; AI links remain candidates.',wraplength=280).pack(pady=5)
-        self.meas=ttk.Treeview(mt,columns=('value',),show='tree headings',height=12);self.meas.heading('#0',text='Test');self.meas.heading('value',text='Reading');self.meas.column('#0',width=180);self.meas.column('value',width=100);self.meas.pack(fill='both',expand=True);ttk.Button(mt,text='Add measurement',command=self.measure).pack(fill='x',pady=4);ttk.Button(mt,text='View conditions',command=self.show_measure).pack(fill='x')
-        ttk.Label(at,text='Local Ollama model').pack(anchor='w');self.model=tk.StringVar(value='');ttk.Entry(at,textvariable=self.model).pack(fill='x',pady=3);ttk.Button(at,text='Download & configure AI',command=lambda:show_setup(self)).pack(fill='x',pady=3);ttk.Label(at,text='Question / engineering task').pack(anchor='w');self.question=tk.Text(at,height=5,wrap='word');self.question.insert('1.0','Review the components and propose the next safe verification checks.');self.question.pack(fill='x');self.include=tk.BooleanVar(value=False);ttk.Checkbutton(at,text='Include PCB photos (local only)',variable=self.include).pack(anchor='w');ttk.Button(at,text='Ask local model',command=self.ask).pack(fill='x',pady=3);ttk.Button(at,text='Export external agent task',command=self.handover).pack(fill='x',pady=3);ttk.Button(at,text='Import agent findings as notes',command=self.import_review).pack(fill='x',pady=3);self.ai_text=tk.Text(at,height=15,wrap='word');self.ai_text.pack(fill='both',expand=True);ttk.Label(at,text='AI output is never merged into verified nets automatically.',wraplength=280).pack(pady=4)
-        self.status=tk.StringVar(value='Ready • no network calls unless explicitly requested');ttk.Label(self,textvariable=self.status,padding=8).pack(fill='x');self.refresh()
-    def error(self,e):messagebox.showerror('PCB Studio',str(e),parent=self)
-    def askstr(self,t,p,initial=''):return simpledialog.askstring(t,p,initialvalue=initial,parent=self)
-    def guard(self):return not self.dirty or messagebox.askyesno('Unsaved edits','Discard unsaved edits?',parent=self)
+        super().__init__()
+        self.title(f'PCB Reverse Engineering Studio | {__version__} Alpha'); self.geometry('1400x880'); self.minsize(1000, 620)
+        self.p = core.new_project(); self.folder = None; self.side = tk.StringVar(value='front')
+        self.zoom = 1.0; self.photo = None; self.click_mode = 'part'; self.dirty = False; self.busy = False
+        self.history = History(); self._img_cache = (None, None); self._calib_first = None; self._render_pending = False
+        self.iw = self.ih = 0; self.s = 1.0
+        self.protocol('WM_DELETE_WINDOW', self.close_app)
+        st = ttk.Style(self); st.theme_use('clam'); st.configure('TButton', padding=5)
+        st.configure('Header.TLabel', font=('TkDefaultFont', 18, 'bold'), foreground='#155c42'); st.configure('Treeview', rowheight=24)
+        self._menus(); self._toolbar(); self._body()
+        self.status = tk.StringVar(value='Ready • no network calls unless explicitly requested')
+        ttk.Label(self, textvariable=self.status, padding=6).pack(fill='x')
+        for seq, fn in [('<Control-z>', self.undo), ('<Control-y>', self.redo), ('<Control-Shift-Z>', self.redo), ('<Control-s>', lambda e=None: self.save())]:
+            self.bind_all(seq, lambda e, f=fn: f())
+        self.set_mode('part'); self.refresh()
+        self.after(50, self._initial_sashes)
+
+    def _initial_sashes(self):
+        try:
+            w = self.pan.winfo_width()
+            if w > 900: self.pan.sashpos(0, 270); self.pan.sashpos(1, w - 380)
+        except tk.TclError:
+            pass
+
+    # --- layout -----------------------------------------------------------
+    def _menus(self):
+        menu = tk.Menu(self)
+        fm = tk.Menu(menu, tearoff=False)
+        for label, fn in [('New…', self.new), ('Open project…', self.open), ('Save', self.save), ('Import photo…', self.import_image),
+                          ('Stitch two photos…', self.stitch), ('Export…', self.export)]:
+            fm.add_command(label=label, command=fn)
+        fm.add_separator(); fm.add_command(label='Exit', command=self.close_app); menu.add_cascade(label='File', menu=fm)
+        em = tk.Menu(menu, tearoff=False)
+        em.add_command(label='Undo', accelerator='Ctrl+Z', command=self.undo); em.add_command(label='Redo', accelerator='Ctrl+Y', command=self.redo)
+        em.add_separator(); em.add_command(label='Edit selected component…', command=self.edit_part); em.add_command(label='Move selected component (click)', command=lambda: self.set_mode('move'))
+        menu.add_cascade(label='Edit', menu=em)
+        hm = tk.Menu(menu, tearoff=False); hm.add_command(label='Setup & Downloads', command=lambda: show_setup(self)); hm.add_command(label='Workflow', command=self.help)
+        menu.add_cascade(label='Help', menu=hm); self.config(menu=menu)
+
+    def _toolbar(self):
+        top = ttk.Frame(self, padding=(10, 8)); top.pack(fill='x')
+        ttk.Label(top, text='PCB REVERSE ENGINEERING STUDIO', style='Header.TLabel').pack(side='left')
+        ttk.Label(top, text='OPEN SOURCE / LOCAL FIRST', foreground='#55756a').pack(side='right')
+        bar = ttk.Frame(self, padding=(10, 0, 10, 6)); bar.pack(fill='x')
+        for t, f in [('New', self.new), ('Open', self.open), ('Save', self.save), ('Import photo', self.import_image), ('Export', self.export),
+                     ('Undo', self.undo), ('Redo', self.redo), ('Setup', lambda: show_setup(self))]:
+            ttk.Button(bar, text=t, command=f, width=len(t) + 2).pack(side='left', padx=1)
+        bar = ttk.Frame(self, padding=(10, 0, 10, 6)); bar.pack(fill='x')
+        ttk.Label(bar, text='Side:').pack(side='left', padx=(0, 4))
+        cb = ttk.Combobox(bar, textvariable=self.side, values=list(core.SIDES), state='readonly', width=7); cb.pack(side='left')
+        cb.bind('<<ComboboxSelected>>', lambda e: self.side_changed())
+        for t, f in [('⟲', lambda: self.rotate(90)), ('⟳', lambda: self.rotate(-90)), ('Mirror', self.toggle_mirror),
+                     ('−', lambda: self.scale(.8)), ('+', lambda: self.scale(1.25)), ('Fit', self.fit),
+                     ('OCR crop', self.ocr), ('Trace candidates', self.trace_candidates)]:
+            ttk.Button(bar, text=t, command=f, width=len(t) + 2 if len(t) > 2 else 3).pack(side='left', padx=1)
+        self.ghost_bar = bar
+        self.ghost = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bar, text='Show other side (registered)', variable=self.ghost, command=self.draw_overlay).pack(side='left', padx=8)
+
+    def _body(self):
+        pan = ttk.Panedwindow(self, orient='horizontal'); pan.pack(fill='both', expand=True, padx=10); self.pan = pan
+        left = ttk.Frame(pan, padding=5); middle = ttk.Frame(pan); right = ttk.Frame(pan, padding=5)
+        pan.add(left, weight=1); pan.add(middle, weight=4); pan.add(right, weight=2)
+        ttk.Label(left, text='PROJECT / COMPONENTS', font=('TkDefaultFont', 11, 'bold')).pack(anchor='w', pady=4)
+        self.title_label = ttk.Label(left, text='Untitled'); self.title_label.pack(anchor='w')
+        self.parts = ttk.Treeview(left, columns=('side', 'kind', 'mark'), show='tree headings', selectmode='browse', height=14)
+        for c, t, w in [('#0', 'Ref', 55), ('side', 'Side', 45), ('kind', 'Type', 80), ('mark', 'Marking', 90)]:
+            self.parts.heading(c, text=t); self.parts.column(c, width=w)
+        self.parts.pack(fill='both', expand=True); self.parts.bind('<<TreeviewSelect>>', lambda e: self.draw_overlay())
+        self.parts.bind('<Double-1>', lambda e: self.edit_part())
+        for t, m in [('Add component (click image)', 'part'), ('Locate pin (click image)', 'pin'), ('Move component (click image)', 'move')]:
+            ttk.Button(left, text=t, command=lambda m=m: self.set_mode(m)).pack(fill='x', pady=2)
+        ttk.Button(left, text='Edit selected component…', command=self.edit_part).pack(fill='x', pady=2)
+        ttk.Button(left, text='Delete selected component', command=self.delete_part).pack(fill='x', pady=2)
+
+        head = ttk.Frame(middle); head.pack(fill='x')
+        self.mode_label = ttk.Label(head, padding=5, foreground='#155c42'); self.mode_label.pack(side='left')
+        legend = tk.Canvas(head, height=18, width=480, highlightthickness=0, bg=self.cget('bg')); legend.pack(side='right')
+        x = 4
+        for state in ('electrical', 'visual', 'inferred', 'unknown'):
+            legend.create_line(x, 9, x + 22, 9, fill=STATE_COLOURS[state], width=3, dash=() if state == 'electrical' else (5, 3))
+            legend.create_text(x + 26, 9, text=core.STATE_LABELS[state].split(' (')[0].replace(' candidate', ''), anchor='w', font=('TkDefaultFont', 9)); x += 100
+        cf = ttk.Frame(middle); cf.pack(fill='both', expand=True)
+        self.canvas = tk.Canvas(cf, bg='#14251f', highlightthickness=0)
+        xs = ttk.Scrollbar(cf, orient='horizontal', command=self._xview); ys = ttk.Scrollbar(cf, orient='vertical', command=self._yview)
+        self.canvas.configure(xscrollcommand=xs.set, yscrollcommand=ys.set)
+        xs.pack(side='bottom', fill='x'); ys.pack(side='right', fill='y'); self.canvas.pack(fill='both', expand=True)
+        self.canvas.bind('<Button-1>', self.click)
+        self.canvas.bind('<ButtonPress-2>', lambda e: self.canvas.scan_mark(e.x, e.y))
+        self.canvas.bind('<B2-Motion>', lambda e: (self.canvas.scan_dragto(e.x, e.y, gain=1), self.schedule_render()))
+        self.canvas.bind('<ButtonPress-3>', lambda e: self.canvas.scan_mark(e.x, e.y))
+        self.canvas.bind('<B3-Motion>', lambda e: (self.canvas.scan_dragto(e.x, e.y, gain=1), self.schedule_render()))
+        self.canvas.bind('<MouseWheel>', lambda e: self.scale(1.15 if e.delta > 0 else 1 / 1.15, e))
+        self.canvas.bind('<Button-4>', lambda e: self.scale(1.15, e)); self.canvas.bind('<Button-5>', lambda e: self.scale(1 / 1.15, e))
+        self.canvas.bind('<Configure>', lambda e: self.redraw())
+        self.canvas.bind('<Motion>', self.motion)
+
+        nb = ttk.Notebook(right); nb.pack(fill='both', expand=True)
+        tabs = {name: ttk.Frame(nb, padding=6) for name in ('Nets', 'Measurements', 'Alignment', 'AI assistant')}
+        for name, fr in tabs.items():
+            nb.add(fr, text=name)
+        self._nets_tab(tabs['Nets']); self._meas_tab(tabs['Measurements']); self._align_tab(tabs['Alignment']); self._ai_tab(tabs['AI assistant'])
+
+    def _nets_tab(self, nt):
+        self.net_tree = ttk.Treeview(nt, columns=('state',), show='tree headings', height=12)
+        self.net_tree.heading('#0', text='Connection'); self.net_tree.heading('state', text='Evidence')
+        self.net_tree.column('#0', width=160); self.net_tree.column('state', width=150); self.net_tree.pack(fill='both', expand=True)
+        for t, f in [('Add connection', self.connection), ('Change evidence state…', self.change_state), ('Delete selected connection', self.delete_connection),
+                     ('View verified nets', self.show_nets), ('Connectivity report', self.show_report)]:
+            ttk.Button(nt, text=t, command=f).pack(fill='x', pady=2)
+        ttk.Label(nt, text='Only verified (electrical) links merge nets.\nVisual, inferred and unknown records stay separate; AI links remain candidates.', wraplength=290).pack(pady=4)
+
+    def _meas_tab(self, mt):
+        self.meas = ttk.Treeview(mt, columns=('value',), show='tree headings', height=12)
+        self.meas.heading('#0', text='Test'); self.meas.heading('value', text='Reading'); self.meas.column('#0', width=180); self.meas.column('value', width=100)
+        self.meas.pack(fill='both', expand=True)
+        ttk.Button(mt, text='Add measurement', command=self.measure).pack(fill='x', pady=3); ttk.Button(mt, text='View conditions', command=self.show_measure).pack(fill='x')
+
+    def _align_tab(self, at):
+        ttk.Label(at, text='Front/back landmarks', font=('TkDefaultFont', 10, 'bold')).pack(anchor='w')
+        self.lm_tree = ttk.Treeview(at, columns=('front', 'back', 'res'), show='tree headings', height=8, selectmode='browse')
+        for c, t, w in [('#0', 'Landmark', 120), ('front', 'Front', 45), ('back', 'Back', 45), ('res', 'Residual', 75)]:
+            self.lm_tree.heading(c, text=t); self.lm_tree.column(c, width=w)
+        self.lm_tree.pack(fill='both', expand=True)
+        ttk.Button(at, text='Place landmark (click image)', command=lambda: self.set_mode('landmark')).pack(fill='x', pady=2)
+        ttk.Button(at, text='New landmark', command=self.new_landmark).pack(fill='x', pady=2)
+        ttk.Button(at, text='Delete selected landmark', command=self.delete_landmark).pack(fill='x', pady=2)
+        row = ttk.Frame(at); row.pack(fill='x', pady=2)
+        self.reg_model = tk.StringVar(value='similarity')
+        ttk.Combobox(row, textvariable=self.reg_model, values=['similarity', 'affine'], state='readonly', width=10).pack(side='left')
+        ttk.Button(row, text='Compute registration', command=self.compute_registration).pack(side='left', fill='x', expand=True, padx=(4, 0))
+        ttk.Button(at, text='Calibrate scale (two clicks)', command=lambda: self.set_mode('calibrate')).pack(fill='x', pady=2)
+        self.reg_text = tk.StringVar(); ttk.Label(at, textvariable=self.reg_text, wraplength=300, justify='left').pack(anchor='w', pady=4)
+        ttk.Label(at, text='Use 4+ landmarks spread over the board (mounting holes, through-hole pads, vias). '
+                  'Leave-one-out error predicts how far a projected point may be from its true position.', wraplength=300, foreground='#55756a').pack(anchor='w')
+
+    def _ai_tab(self, at):
+        ttk.Label(at, text='Local Ollama model').pack(anchor='w'); self.model = tk.StringVar(value='')
+        ttk.Entry(at, textvariable=self.model).pack(fill='x', pady=2)
+        ttk.Button(at, text='Download & configure AI', command=lambda: show_setup(self)).pack(fill='x', pady=2)
+        ttk.Label(at, text='Question / engineering task').pack(anchor='w')
+        self.question = tk.Text(at, height=5, wrap='word'); self.question.insert('1.0', 'Review the components and propose the next safe verification checks.'); self.question.pack(fill='x')
+        self.include = tk.BooleanVar(value=False); ttk.Checkbutton(at, text='Include PCB photos (local only)', variable=self.include).pack(anchor='w')
+        for t, f in [('Ask local model', self.ask), ('Export external agent task', self.handover), ('Import agent findings as notes', self.import_review)]:
+            ttk.Button(at, text=t, command=f).pack(fill='x', pady=2)
+        self.ai_text = tk.Text(at, height=12, wrap='word'); self.ai_text.pack(fill='both', expand=True)
+        ttk.Label(at, text='AI output is never merged into verified nets automatically.', wraplength=290).pack(pady=3)
+
+    # --- helpers ---------------------------------------------------------
+    def error(self, e): messagebox.showerror('PCB Studio', str(e), parent=self)
+    def askstr(self, t, p, initial=''): return simpledialog.askstring(t, p, initialvalue=initial, parent=self)
+    def guard(self): return not self.dirty or messagebox.askyesno('Unsaved edits', 'Discard unsaved edits?', parent=self)
+
+    def mutate(self, label, fn, *args):
+        """Run a core mutation with an undo checkpoint. Returns fn's result or None on error."""
+        self.history.checkpoint(self.p, label)
+        try:
+            out = fn(self.p, *args)
+        except Exception as e:
+            self.history.discard_last(); self.error(e); return None
+        self.changed(); return out if out is not None else True
+
+    def undo(self):
+        self.p, label = self.history.undo(self.p)
+        if label is not None:
+            self.changed(); self.status.set(f'Undid: {label}')
+
+    def redo(self):
+        self.p, label = self.history.redo(self.p)
+        if label is not None:
+            self.changed(); self.status.set(f'Redid: {label}')
+
+    # --- project ---------------------------------------------------------
     def new(self):
-        if self.busy or not self.guard():return
-        n=self.askstr('New project','Board/project name:','Untitled');
-        if n is None:return
-        f=filedialog.askdirectory(title='Select an empty project folder');
-        if not f:return
-        if (Path(f)/'project.json').exists():return self.error('Project already exists in this folder')
-        self.p=core.new_project(n);self.folder=Path(f);self.dirty=True;self.save();self.refresh()
-    def open(self):
-        if self.busy or not self.guard():return
-        f=filedialog.askdirectory(title='Open project folder');
-        if f:
-            try:
-                self.p=core.load(f);self.folder=Path(f);self.dirty=False;self.zoom=1;self.refresh()
-                problems=core.verify_images(self.p,self.folder)
-                if problems:messagebox.showwarning('Source image check','Annotations may not match the stored photographs:\n'+'\n'.join(problems),parent=self)
-            except Exception as e:self.error(e)
+        if self.busy or not self.guard(): return
+        n = self.askstr('New project', 'Board/project name:', 'Untitled')
+        if n is None: return
+        f = filedialog.askdirectory(title='Select an empty project folder')
+        if not f: return
+        if (Path(f) / 'project.json').exists(): return self.error('Project already exists in this folder')
+        self.p = core.new_project(n); self.folder = Path(f); self.history.clear(); self.dirty = True; self.save(); self.refresh()
+
+    def open(self, folder=None):
+        if self.busy or not self.guard(): return
+        f = folder or filedialog.askdirectory(title='Open project folder')
+        if not f: return
+        try:
+            self.p = core.load(f); self.folder = Path(f); self.history.clear(); self.dirty = False; self.zoom = 1.0
+            for side, name in self.p['images'].items():
+                if side not in self.p['image_meta'] and (self.folder / name).is_file():
+                    with Image.open(self.folder / name) as im:
+                        core.backfill_image_meta(self.p, self.folder, side, *im.size)
+                    self.dirty = True
+            self.refresh()
+            problems = core.verify_images(self.p, self.folder)
+            if problems:
+                messagebox.showwarning('Source image check', 'Annotations may not match the stored photographs:\n' + '\n'.join(problems), parent=self)
+        except Exception as e:
+            self.error(e)
+
     def save(self):
         if not self.folder:
-            f=filedialog.askdirectory(title='Choose project folder');
-            if not f:return False
-            if (Path(f)/'project.json').exists():self.error('Existing project: choose another folder');return False
-            self.folder=Path(f)
-        try:core.save(self.p,self.folder);self.dirty=False;self.status.set('Project saved locally');return True
-        except Exception as e:self.error(e);return False
+            f = filedialog.askdirectory(title='Choose project folder')
+            if not f: return False
+            if (Path(f) / 'project.json').exists(): self.error('Existing project: choose another folder'); return False
+            self.folder = Path(f)
+        try:
+            core.save(self.p, self.folder); self.dirty = False; self.status.set('Project saved locally'); return True
+        except Exception as e:
+            self.error(e); return False
+
     def close_app(self):
-        if self.guard():self.destroy()
+        if self.guard(): self.destroy()
+
     def import_image(self):
-        if not self.folder and not self.save():return
-        f=filedialog.askopenfilename(filetypes=[('Images','*.jpg *.jpeg *.png *.webp *.tif *.tiff *.bmp'),('All files','*')]);
-        if not f:return
+        if not self.folder and not self.save(): return
+        f = filedialog.askopenfilename(filetypes=[('Images', '*.jpg *.jpeg *.png *.webp *.tif *.tiff *.bmp'), ('All files', '*')])
+        if f: self.import_image_file(f)
+
+    def import_image_file(self, f, side=None):
+        side = side or self.side.get()
         try:
             with Image.open(f) as im:
-                if im.width*im.height>80_000_000:raise ValueError('Image exceeds 80 megapixels; use a cropped image')
-                if self.side.get() in self.p['images'] and any(c['side']==self.side.get() for c in self.p['parts'].values()):
-                    if not messagebox.askyesno('Replace image','Existing normalized component coordinates may be wrong on a new image. Replace anyway?',parent=self):return
-                im=ImageOps.exif_transpose(im).convert('RGB');name=self.side.get()+'-'+uuid.uuid4().hex[:8]+'.png';im.save(self.folder/name);size=im.size
-            core.record_image(self.p,self.side.get(),self.folder,name,size[0],size[1],f);self.dirty=True;self.zoom=1.;self.redraw();self.save()
-        except Exception as e:self.error(e)
-    def image_path(self):
-        name=self.p['images'].get(self.side.get());return self.folder/name if self.folder and name else None
-    def redraw(self):
-        self.canvas.delete('all');p=self.image_path();self.iw=self.ih=0
-        if not p or not p.exists():self.canvas.create_text(20,20,text='Import front or back PCB photograph',anchor='nw',fill='#c6e0d4',font=('TkDefaultFont',14));return
-        try:
-            with Image.open(p) as im:
-                base=min(max(100,self.canvas.winfo_width())/im.width,max(100,self.canvas.winfo_height())/im.height);s=min(base*self.zoom,6500/max(im.size));self.iw=max(1,int(im.width*s));self.ih=max(1,int(im.height*s));self.photo=ImageTk.PhotoImage(im.resize((self.iw,self.ih),Image.Resampling.LANCZOS))
-            self.canvas.create_image(0,0,anchor='nw',image=self.photo);self.canvas.configure(scrollregion=(0,0,self.iw,self.ih))
-            positions={}
-            for r,c in self.p['parts'].items():
-                if c['side']!=self.side.get():continue
-                x,y=c['x']*self.iw,c['y']*self.ih;self.canvas.create_rectangle(x-7,y-7,x+7,y+7,outline='#71ffbb' if r in self.parts.selection() else '#ffc857',width=2);self.canvas.create_text(x+10,y-10,text=r,anchor='w',fill='white',font=('TkDefaultFont',11,'bold'))
-                for pin,pos in c['pins'].items():
-                    if pos:
-                        px,py=pos[0]*self.iw,pos[1]*self.ih;positions[f'{r}:{pin}']=(px,py);self.canvas.create_oval(px-3,py-3,px+3,py+3,fill='#ffcc66',outline='');self.canvas.create_text(px+5,py,text=pin,anchor='w',fill='white')
-            for e in self.p['connections']:
-                if e['state']!='rejected' and e['a'] in positions and e['b'] in positions:self.canvas.create_line(*positions[e['a']],*positions[e['b']],fill='#53e59a' if e['state']=='electrical' else '#efb74f',dash=() if e['state']=='electrical' else (5,4),width=2)
-        except Exception as e:self.status.set(str(e))
-    def scale(self,v):self.zoom=max(.2,min(20,self.zoom*v));self.redraw()
-    def fit(self):self.zoom=1.;self.redraw()
-    def set_mode(self,m):self.click_mode=m;self.mode_label.configure(text='Click image to '+('add component' if m=='part' else 'locate a pin of selected component'))
-    def click(self,e):
-        if not self.iw or not self.ih:return
-        x=self.canvas.canvasx(e.x)/self.iw;y=self.canvas.canvasy(e.y)/self.ih
-        if not 0<=x<=1 or not 0<=y<=1:return
-        if self.click_mode=='pin':
-            s=self.parts.selection();
-            if not s:return self.error('Select component first')
-            r=s[0];c=self.p['parts'][r]
-            if c['side']!=self.side.get():return self.error('Component is on another side')
-            pin=self.askstr('Pin location','Pin: '+', '.join(c['pins']));
-            if pin is None:return
-            if pin not in c['pins']:return self.error('Unknown pin')
-            c['pins'][pin]=[x,y];self.dirty=True;self.redraw();return
-        r=self.askstr('Component','Reference (e.g. U1, R12):');
-        if not r:return
-        k=self.askstr('Component','Type (IC, resistor, capacitor, connector...)','unknown');
-        if k is None:return
-        m=self.askstr('Component','Visible marking / verified part number:','');
-        if m is None:return
-        pins=self.askstr('Component','Pin numbers separated by commas (e.g. 1,2):','1,2');
-        if pins is None:return
-        try:core.add_part(self.p,r,k,m,self.side.get(),x,y,pins.split(','));self.changed()
-        except Exception as ex:self.error(ex)
-    def changed(self):self.dirty=True;self.refresh()
-    def refresh(self):
-        sel=self.parts.selection();self.parts.delete(*self.parts.get_children());self.net_tree.delete(*self.net_tree.get_children());self.meas.delete(*self.meas.get_children());self.title_label.config(text=self.p['name'])
-        for r,c in self.p['parts'].items():self.parts.insert('','end',iid=r,text=r,values=(c['kind'],c['mark']))
-        if sel and self.parts.exists(sel[0]):self.parts.selection_set(sel[0])
-        for e in self.p['connections']:self.net_tree.insert('','end',iid=e['id'],text=e['a']+' ↔ '+e['b'],values=(core.STATE_LABELS[e['state']]+('' if e['source']=='manual' else f" [{e['source']}]"),))
-        for i,m in enumerate(self.p['measurements']):self.meas.insert('','end',iid=str(i),text=m['a']+' ↔ '+m['b'],values=(f'{m["value"]} {m["unit"]}',))
-        self.redraw();self.status.set(f'{len(self.p["parts"])} components • {len(self.p["connections"])} connection records • {len(self.p["measurements"])} readings'+(' • unsaved' if self.dirty else ''))
-    def delete_part(self):
-        s=self.parts.selection()
-        if not s:return
-        r=s[0]
-        if messagebox.askyesno('Delete component','Delete component and related connections and measurements?',parent=self):
-            core.delete_part(self.p,r);self.changed()
-    def endpoint_dialog(self,title,fields,callback):
-        ends=core.endpoints(self.p)
-        if len(ends)<2:return self.error('Add at least two pins first')
-        w=tk.Toplevel(self);w.title(title);w.transient(self);w.grab_set();fr=ttk.Frame(w,padding=14);fr.pack(fill='both',expand=True);vars=[]
-        for i,(label,choices,default) in enumerate([('Endpoint A',ends,ends[0]),('Endpoint B',ends,ends[1])]+fields):
-            ttk.Label(fr,text=label).grid(row=i,column=0,sticky='w',pady=5);v=tk.StringVar(value=default);vars.append(v);widget=ttk.Combobox(fr,textvariable=v,values=choices,state='readonly',width=40) if choices else ttk.Entry(fr,textvariable=v,width=42);widget.grid(row=i,column=1,padx=5,pady=5)
-        def commit():
-            try:callback(*[v.get() for v in vars]);w.destroy();self.changed()
-            except Exception as e:self.error(e)
-        ttk.Button(fr,text='Record',command=commit).grid(row=len(vars),column=1,sticky='e',pady=8)
-    def connection(self):self.endpoint_dialog('Record connection',[('Evidence state',core.STATES,'inferred'),('Evidence / conditions',None,'')],lambda a,b,s,e:core.add_connection(self.p,a,b,s,e))
-    def delete_connection(self):
-        s=self.net_tree.selection()
-        if s and messagebox.askyesno('Delete connection','Delete this connection record? The audit trail keeps a note of the deletion.',parent=self):core.delete_connection(self.p,s[0]);self.changed()
-    def change_state(self):
-        s=self.net_tree.selection()
-        if not s:return self.error('Select a connection record first')
-        e=core.find_connection(self.p,s[0]);w=tk.Toplevel(self);w.title('Change evidence state');w.transient(self);w.grab_set();fr=ttk.Frame(w,padding=14);fr.pack(fill='both',expand=True)
-        ttk.Label(fr,text=f"{e['a']} ↔ {e['b']}  (currently {core.STATE_LABELS[e['state']]}, source {e['source']})").grid(row=0,column=0,columnspan=2,sticky='w')
-        st=tk.StringVar(value=e['state']);ev=tk.StringVar()
-        ttk.Label(fr,text='New state').grid(row=1,column=0,sticky='w',pady=5);ttk.Combobox(fr,textvariable=st,values=core.STATES,state='readonly',width=40).grid(row=1,column=1,pady=5)
-        ttk.Label(fr,text='Evidence for change').grid(row=2,column=0,sticky='w',pady=5);ttk.Entry(fr,textvariable=ev,width=42).grid(row=2,column=1,pady=5)
-        ttk.Label(fr,text='Verified (electrical) requires direct equivalence confirmed by measurement AND inspection/documentation.\nA continuity beep alone is not sufficient.',wraplength=460,foreground='#8a4b00').grid(row=3,column=0,columnspan=2,pady=5)
-        def commit():
-            try:
-                if st.get()=='electrical' and e['state']!='electrical' and not messagebox.askyesno('Confirm verification','Mark this link as verified electrical connectivity?',parent=w):return
-                core.set_connection_state(self.p,e['id'],st.get(),ev.get());w.destroy();self.changed()
-            except Exception as ex:self.error(ex)
-        ttk.Button(fr,text='Apply',command=commit).grid(row=4,column=1,sticky='e',pady=8)
-    def show_report(self):
-        try:r=core.connectivity_report(self.p)
-        except Exception as e:return self.error(e)
-        lines=[f"Verified nets: {len(r['verified_nets'])}"]+[f"{core.STATE_LABELS[k]}: {len(v)}" for k,v in r['candidates_and_unknowns'].items()]+[f"Unresolved endpoints: {len(r['unresolved_endpoints'])}"]
-        messagebox.showinfo('Connectivity report','\n'.join(lines),parent=self)
-    def measure(self):self.endpoint_dialog('Record measurement',[('Mode',list(core.MEASUREMENT_MODES),'resistance'),('Numeric value',None,''),('Unit',None,'ohm'),('Power state / instrument / polarity',None,'Unpowered; meter: ')],lambda *a:core.add_measurement(self.p,*a))
-    def show_measure(self):
-        s=self.meas.selection()
-        if s:messagebox.showinfo('Measurement',json.dumps(self.p['measurements'][int(s[0])],indent=2),parent=self)
-    def show_nets(self):
-        try:messagebox.showinfo('Verified nets',json.dumps(core.graph(self.p),indent=2),parent=self)
-        except Exception as e:self.error(e)
-    def export(self):
-        f=filedialog.askdirectory(title='Select export folder');
-        if f:
-            try:
-                try:ns=core.export(self.p,f)
-                except FileExistsError as fe:
-                    if not messagebox.askyesno('Overwrite export',str(fe)+'\n\nOverwrite these files?',parent=self):return
-                    ns=core.export(self.p,f,overwrite=True)
-                messagebox.showinfo('Export complete',f'{len(ns)} verified nets exported. SVG, CSV, JSON and KiCad XML netlist saved.',parent=self)
-            except Exception as e:self.error(e)
-    def ocr(self):
-        p=self.image_path()
-        if not p:return self.error('Import photo first')
-        sel=self.parts.selection()
-        if not sel:return self.error('Select a component first; OCR uses a crop around its marker')
-        c=self.p['parts'][sel[0]]
-        if c['side']!=self.side.get():return self.error('Select correct board side')
-        try:
-            import subprocess,tempfile
-            rad=simpledialog.askfloat('OCR','Crop radius as fraction of image width (0.01–0.4)',initialvalue=.04,minvalue=.01,maxvalue=.4,parent=self)
-            if rad is None:return
-            with Image.open(p) as im, tempfile.TemporaryDirectory() as td:
-                x,y=c['x']*im.width,c['y']*im.height;r=rad*im.width;crop=im.crop((max(0,int(x-r)),max(0,int(y-r)),min(im.width,int(x+r)),min(im.height,int(y+r))));crop=ImageOps.autocontrast(crop.convert('L'));crop.thumbnail((1600,1600));fn=Path(td)/'crop.png';crop.save(fn);out=subprocess.run(['tesseract',str(fn),'stdout','--psm','6'],capture_output=True,text=True,timeout=30,check=True).stdout.strip()
-            messagebox.showinfo('OCR candidates — verify manually',out or 'No text recognized',parent=self)
-        except Exception as e:self.error('OCR requires Tesseract installed on PATH. '+str(e))
-    def trace_candidates(self):
-        p=self.image_path()
-        if not p:return self.error('Import photo first')
-        try:
-            import cv2,numpy as np
-            with Image.open(p) as im:im.thumbnail((2000,2000));a=np.array(im.convert('RGB'))
-            gray=cv2.cvtColor(a,cv2.COLOR_RGB2GRAY);edges=cv2.Canny(cv2.GaussianBlur(gray,(5,5),0),50,130);lines=cv2.HoughLinesP(edges,1,np.pi/180,45,minLineLength=25,maxLineGap=7);overlay=a.copy()
-            for line in ([] if lines is None else lines[:3000]):x1,y1,x2,y2=map(int,line[0]);cv2.line(overlay,(x1,y1),(x2,y2),(255,80,0),1)
-            w=tk.Toplevel(self);w.title('Visual line candidates — NOT electrical connectivity');img=Image.fromarray(overlay);img.thumbnail((1000,720));ph=ImageTk.PhotoImage(img);lbl=ttk.Label(w,image=ph);lbl.image=ph;lbl.pack();ttk.Label(w,text='Edges include silkscreen, pads, components and reflections. Do not treat as copper nets.').pack(pady=8)
-        except Exception as e:self.error('Install optional OpenCV dependency. '+str(e))
-    def ask(self):
-        if self.busy:return
-        m=self.model.get().strip();q=self.question.get('1.0','end').strip();p=json.loads(json.dumps(self.p));imgs=[self.folder/n for n in p['images'].values()] if self.include.get() and self.folder else []
-        if not m or not q:return self.error('Enter installed model name and task')
-        self.busy=True;self.status.set('Waiting for local Ollama (up to 180 seconds)…')
-        def run():
-            try:res=ai.ask_local(m,q,p,imgs);self.after(0,lambda:self.finish_ai(res))
-            except Exception as e:self.after(0,lambda msg=str(e):self.finish_ai('ERROR: '+msg,False))
-        threading.Thread(target=run,daemon=True).start()
-    def finish_ai(self,res,ok=True):
-        self.busy=False;self.ai_text.delete('1.0','end');self.ai_text.insert('1.0',res)
-        if ok:self.p['ai_reviews'].append({'source':'local Ollama','text':res});self.dirty=True
-        self.status.set('AI response received — review manually' if ok else 'Local AI unavailable')
-    def handover(self):
-        f=filedialog.askdirectory(title='Export context for external agent');
-        if not f:return
-        if not messagebox.askyesno('Agent handover','Export project context, including notes and measurements, for manual review before sharing?',parent=self):return
-        try:ai.handover(self.p,f,self.question.get('1.0','end').strip());messagebox.showinfo('Exported','Review AGENT_TASK.md and project-context.json before sharing. Photos are not copied automatically.',parent=self)
-        except Exception as e:self.error(e)
-    def import_review(self):
-        f=filedialog.askopenfilename(filetypes=[('Text/JSON','*.txt *.md *.json'),('All files','*')]);
-        if f:
-            try:
-                if Path(f).stat().st_size>2_000_000:raise ValueError('Agent response too large')
-                res=Path(f).read_text(encoding='utf-8');self.p['ai_reviews'].append({'source':'external agent / unverified','text':res});self.ai_text.delete('1.0','end');self.ai_text.insert('1.0',res);self.dirty=True
-            except Exception as e:self.error(e)
-    def help(self):messagebox.showinfo('Workflow','1. New project, then import front/back photos.\n2. Click to add parts, select part and locate pins.\n3. Record candidate connections and measurements.\n4. Mark electrical connections only after verification.\n5. Export verified nets and SVG.\n6. Optional local Ollama or external agent handover.\nSee Setup & Downloads, README.md and docs/AI_ENGINEERING_PROTOCOL.md.',parent=self)
+                if im.width * im.height > MAX_IMPORT_PIXELS: raise ValueError('Image exceeds 80 megapixels; use a cropped image')
+                if side in self.p['images'] and (any(c['side'] == side for c in self.p['parts'].values()) or self.p['landmarks']):
+                    if not messagebox.askyesno('Replace image', 'Existing component coordinates may be wrong on a new image, and landmarks, '
+                                               'calibration and registration for this side will be cleared. Replace anyway?', parent=self): return
+                im = ImageOps.exif_transpose(im).convert('RGB'); name = side + '-' + uuid.uuid4().hex[:8] + '.png'; im.save(self.folder / name); size = im.size
+            self.mutate(f'import {side} photo', core.record_image, side, self.folder, name, size[0], size[1], f)
+            self.zoom = 1.0; self._img_cache = (None, None); self.redraw(); self.save()
+        except Exception as e:
+            self.error(e)
 
-def main():Studio().mainloop()
-if __name__=='__main__':main()
+    def stitch(self):
+        if not self.folder and not self.save(): return
+        a = filedialog.askopenfilename(title='First (reference) photo of this side'); b = a and filedialog.askopenfilename(title='Second overlapping photo of the same side')
+        if not a or not b: return
+        try:
+            from . import vision
+            import numpy as np
+            with Image.open(a) as ia, Image.open(b) as ib:
+                A = np.array(ImageOps.exif_transpose(ia).convert('RGB')); B = np.array(ImageOps.exif_transpose(ib).convert('RGB'))
+            mosaic, st = vision.stitch_pair(A, B)
+            tmp = self.folder / f'stitched-{uuid.uuid4().hex[:8]}.png'; Image.fromarray(mosaic).save(tmp)
+            if messagebox.askyesno('Stitch result', f'{st["inliers"]} inlier matches, {st["rms_px"]:.2f} px RMS reprojection error.\n'
+                                   f'Mosaic {st["size"][0]}×{st["size"][1]} px.\n\nStitching assumes a flat board; tall parts can misalign. '
+                                   f'Use the mosaic as the {self.side.get()} photo?', parent=self):
+                self.import_image_file(tmp)
+            tmp.unlink(missing_ok=True)
+        except Exception as e:
+            self.error(e)
+
+    # --- view / rendering -----------------------------------------------
+    def view(self): return self.p['view'][self.side.get()]
+
+    def image_path(self):
+        name = self.p['images'].get(self.side.get()); return self.folder / name if self.folder and name else None
+
+    def display_image(self):
+        """Full-resolution image with the side's rotation/mirror applied (cached)."""
+        p = self.image_path()
+        if not p or not p.exists(): return None
+        v = self.view(); key = (str(p), v['rotation'], v['mirror'])
+        if self._img_cache[0] != key:
+            with Image.open(p) as src:
+                im = src.convert('RGB')
+            if v['mirror']: im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            if v['rotation']: im = im.transpose({90: Image.Transpose.ROTATE_90, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_270}[v['rotation']])
+            self._img_cache = (key, im)
+        return self._img_cache[1]
+
+    def base_scale(self, im):
+        return min(max(100, self.canvas.winfo_width()) / im.width, max(100, self.canvas.winfo_height()) / im.height)
+
+    def to_canvas(self, side, pos):
+        """Normalised original-image point on `side` -> canvas coordinates of the current view."""
+        meta = self.p['image_meta'].get(side) or {}
+        w, h = meta.get('width'), meta.get('height')
+        if not w: return None
+        v = self.p['view'][side]; m, _, _ = geometry.view_matrix(v['rotation'], v['mirror'], w, h)
+        x, y = geometry.apply(m, (pos[0] * w, pos[1] * h)); return x * self.s, y * self.s
+
+    def from_canvas(self, cx, cy):
+        meta = self.p['image_meta'].get(self.side.get()) or {}
+        w, h = meta.get('width'), meta.get('height')
+        if not w: return None
+        v = self.view(); m, _, _ = geometry.view_matrix(v['rotation'], v['mirror'], w, h)
+        x, y = geometry.apply(geometry.invert(m), (cx / self.s, cy / self.s)); return x / w, y / h
+
+    def _xview(self, *a): self.canvas.xview(*a); self.schedule_render()
+    def _yview(self, *a): self.canvas.yview(*a); self.schedule_render()
+
+    def schedule_render(self):
+        if not self._render_pending:
+            self._render_pending = True; self.after_idle(self.render_viewport)
+
+    def redraw(self):
+        self.canvas.delete('all'); self.iw = self.ih = 0; self.s = 1.0
+        try:
+            im = self.display_image()
+        except Exception as e:
+            self.status.set(str(e)); im = None
+        if im is None:
+            self.canvas.create_text(20, 20, text='Import front or back PCB photograph', anchor='nw', fill='#c6e0d4', font=('TkDefaultFont', 14)); return
+        self.s = min(self.base_scale(im) * self.zoom, 40.0)
+        self.iw, self.ih = max(1, int(im.width * self.s)), max(1, int(im.height * self.s))
+        self.canvas.configure(scrollregion=(0, 0, self.iw, self.ih))
+        self.render_viewport(); self.draw_overlay()
+
+    def render_viewport(self):
+        """Render only the visible part of the image (keeps very large photos responsive)."""
+        self._render_pending = False
+        im = self._img_cache[1]
+        if im is None or not self.iw: return
+        cw, ch = max(1, self.canvas.winfo_width()), max(1, self.canvas.winfo_height())
+        x0, y0 = max(0, self.canvas.canvasx(0)), max(0, self.canvas.canvasy(0))
+        x1, y1 = min(self.iw, x0 + cw), min(self.ih, y0 + ch)
+        if x1 <= x0 or y1 <= y0: return
+        box = (int(x0 / self.s), int(y0 / self.s), min(im.width, int(x1 / self.s) + 1), min(im.height, int(y1 / self.s) + 1))
+        crop = im.crop(box)
+        tw, th = max(1, round((box[2] - box[0]) * self.s)), max(1, round((box[3] - box[1]) * self.s))
+        crop = crop.resize((tw, th), Image.Resampling.NEAREST if self.s > 3 else Image.Resampling.BILINEAR, reducing_gap=2.0 if self.s < 1 else None)
+        self.photo = ImageTk.PhotoImage(crop)
+        self.canvas.delete('image')
+        self.canvas.create_image(box[0] * self.s, box[1] * self.s, anchor='nw', image=self.photo, tags='image'); self.canvas.tag_lower('image')
+
+    def draw_overlay(self):
+        self.canvas.delete('overlay')
+        if not self.iw: return
+        side = self.side.get(); other = 'back' if side == 'front' else 'front'; sel = self.parts.selection(); positions = {}
+        for r, c in self.p['parts'].items():
+            if c['side'] == side:
+                pts = [(None, (c['x'], c['y']))] + [(pin, pos) for pin, pos in c['pins'].items() if pos]
+                ghost = False
+            elif self.ghost.get() and self.p.get('registration'):
+                try:
+                    pts = [(None, core.map_point(self.p, other, side, (c['x'], c['y'])))] + [(pin, core.map_point(self.p, other, side, pos)) for pin, pos in c['pins'].items() if pos]
+                except ValueError:
+                    continue
+                ghost = True
+            else:
+                continue
+            for pin, pos in pts:
+                xy = self.to_canvas(side, pos) if pos else None
+                if not xy: continue
+                x, y = xy
+                if pin is None:
+                    col = '#6fd3ff' if ghost else ('#71ffbb' if r in sel else '#ffc857')
+                    self.canvas.create_rectangle(x - 7, y - 7, x + 7, y + 7, outline=col, width=2, dash=(3, 3) if ghost else (), tags='overlay')
+                    self.canvas.create_text(x + 10, y - 10, text=r + (' (other side)' if ghost else ''), anchor='w', fill=col if ghost else 'white', font=('TkDefaultFont', 10, 'bold'), tags='overlay')
+                else:
+                    if not ghost: positions[f'{r}:{pin}'] = (x, y)
+                    self.canvas.create_oval(x - 3, y - 3, x + 3, y + 3, fill='' if ghost else '#ffcc66', outline='#6fd3ff' if ghost else '', tags='overlay')
+                    self.canvas.create_text(x + 5, y, text=pin, anchor='w', fill='#6fd3ff' if ghost else 'white', tags='overlay')
+        for e in self.p['connections']:
+            if e['state'] != 'rejected' and e['a'] in positions and e['b'] in positions:
+                self.canvas.create_line(*positions[e['a']], *positions[e['b']], fill=STATE_COLOURS[e['state']], dash=() if e['state'] == 'electrical' else (5, 4), width=2, tags='overlay')
+        lsel = self.lm_tree.selection()
+        for lm in self.p['landmarks']:
+            if lm[side]:
+                xy = self.to_canvas(side, lm[side])
+                if xy:
+                    x, y = xy; col = '#ff5fa2' if lm['id'] in lsel else '#ff9fca'
+                    self.canvas.create_line(x - 9, y, x + 9, y, fill=col, width=2, tags='overlay'); self.canvas.create_line(x, y - 9, x, y + 9, fill=col, width=2, tags='overlay')
+                    self.canvas.create_text(x + 8, y + 10, text=lm['label'], anchor='w', fill=col, tags='overlay')
+        c = self.p['calibration'].get(side)
+        if c:
+            a, b = self.to_canvas(side, c['a']), self.to_canvas(side, c['b'])
+            if a and b: self.canvas.create_line(*a, *b, fill='#ffffff', dash=(2, 2), tags='overlay')
+
+    def scale(self, v, event=None):
+        if not self.iw: return
+        cx = self.canvas.canvasx(event.x if event else self.canvas.winfo_width() / 2); cy = self.canvas.canvasy(event.y if event else self.canvas.winfo_height() / 2)
+        fx, fy = cx / self.iw, cy / self.ih
+        self.zoom = max(.2, min(60, self.zoom * v)); self.redraw()
+        sx = event.x if event else self.canvas.winfo_width() / 2; sy = event.y if event else self.canvas.winfo_height() / 2
+        self.canvas.xview_moveto(max(0, (fx * self.iw - sx) / max(1, self.iw))); self.canvas.yview_moveto(max(0, (fy * self.ih - sy) / max(1, self.ih))); self.render_viewport()
+
+    def fit(self): self.zoom = 1.0; self.redraw()
+
+    def rotate(self, deg):
+        v = self.view(); core.set_view(self.p, self.side.get(), rotation=v['rotation'] + deg); self.dirty = True; self.redraw()
+
+    def toggle_mirror(self):
+        core.set_view(self.p, self.side.get(), mirror=not self.view()['mirror']); self.dirty = True; self.redraw()
+
+    def side_changed(self): self._calib_first = None; self.redraw()
+
+    def set_mode(self, m):
+        self.click_mode = m; self._calib_first = None; self.mode_label.configure(text=MODES[m])
+
+    def motion(self, e):
+        if not self.iw: return
+        pos = self.from_canvas(self.canvas.canvasx(e.x), self.canvas.canvasy(e.y))
+        if pos and 0 <= pos[0] <= 1 and 0 <= pos[1] <= 1:
+            w, h = core.image_size(self.p, self.side.get()); mm = core.mm_per_px(self.p, self.side.get())
+            txt = f'{self.side.get()} x={pos[0]*w:.0f}px y={pos[1]*h:.0f}px' + (f' ({pos[0]*w*mm:.2f} mm, {pos[1]*h*mm:.2f} mm)' if mm else '')
+            self.status.set(txt)
+
+    # --- clicks ------------------------------------------------------------
+    def click(self, e):
+        if not self.iw: return
+        pos = self.from_canvas(self.canvas.canvasx(e.x), self.canvas.canvasy(e.y))
+        if not pos: return
+        x, y = pos
+        if not 0 <= x <= 1 or not 0 <= y <= 1: return
+        side = self.side.get(); mode = self.click_mode
+        if mode in ('pin', 'move'):
+            s = self.parts.selection()
+            if not s: return self.error('Select a component first')
+            r = s[0]; c = self.p['parts'][r]
+            if c['side'] != side: return self.error('Component is on the other side')
+            if mode == 'move': return self.mutate(f'move {r}', core.move_part, r, x, y)
+            pin = self.askstr('Pin location', 'Pin: ' + ', '.join(c['pins']))
+            if pin is None: return
+            return self.mutate(f'locate {r}:{pin}', core.set_pin_position, r, pin.strip(), [x, y])
+        if mode == 'landmark':
+            s = self.lm_tree.selection()
+            if s:
+                lid = s[0]; self.mutate('place landmark', core.set_landmark, lid, side, [x, y])
+                if self.lm_tree.exists(lid): self.lm_tree.selection_set(lid)
+                return
+            label = self.askstr('Landmark', 'Label (e.g. mounting hole top-left, via near J1):')
+            if label: self.mutate('add landmark', lambda p: core.add_landmark(p, label, **{side: [x, y]}))
+            return
+        if mode == 'calibrate':
+            if self._calib_first is None:
+                self._calib_first = [x, y]; self.mode_label.configure(text='Click the second calibration point'); return
+            a, self._calib_first = self._calib_first, None
+            d = simpledialog.askfloat('Scale calibration', 'Physical distance between the two points (mm):', minvalue=0.01, parent=self)
+            self.set_mode('calibrate')
+            if d: self.mutate(f'calibrate {side}', core.set_calibration, side, a, [x, y], d)
+            return
+        r = self.askstr('Component', 'Reference (e.g. U1, R12):')
+        if not r: return
+        k = self.askstr('Component', 'Type (IC, resistor, capacitor, connector...)', 'unknown')
+        if k is None: return
+        m = self.askstr('Component', 'Visible marking / verified part number:', '')
+        if m is None: return
+        pins = self.askstr('Component', 'Pin numbers separated by commas (e.g. 1,2):', '1,2')
+        if pins is None: return
+        self.mutate(f'add {r}', core.add_part, r, k, m, side, x, y, pins.split(','))
+
+    def changed(self): self.dirty = True; self.refresh()
+
+    def refresh(self):
+        sel = self.parts.selection(); lsel = self.lm_tree.selection()
+        for t in (self.parts, self.net_tree, self.meas, self.lm_tree): t.delete(*t.get_children())
+        self.title_label.config(text=self.p['name'])
+        for r, c in self.p['parts'].items(): self.parts.insert('', 'end', iid=r, text=r, values=(c['side'], c['kind'], c['mark']))
+        if sel and self.parts.exists(sel[0]): self.parts.selection_set(sel[0])
+        for e in self.p['connections']:
+            self.net_tree.insert('', 'end', iid=e['id'], text=e['a'] + ' ↔ ' + e['b'], values=(core.STATE_LABELS[e['state']] + ('' if e['source'] == 'manual' else f" [{e['source']}]"),))
+        for m in self.p['measurements']: self.meas.insert('', 'end', iid=m['id'], text=m['a'] + ' ↔ ' + m['b'], values=(f'{m["value"]} {m["unit"]}',))
+        reg = self.p.get('registration') or {}
+        for lm in self.p['landmarks']:
+            res = reg.get('residuals', {}).get(lm['id'])
+            self.lm_tree.insert('', 'end', iid=lm['id'], text=lm['label'], values=('✓' if lm['front'] else '—', '✓' if lm['back'] else '—', f'{res:.1f} px' if res is not None else ''))
+        if lsel and self.lm_tree.exists(lsel[0]): self.lm_tree.selection_set(lsel[0])
+        self.reg_text.set(self.registration_summary())
+        self.redraw()
+        self.status.set(f'{len(self.p["parts"])} components • {len(self.p["connections"])} connection records • {len(self.p["measurements"])} readings'
+                        + (' • unsaved' if self.dirty else '') + (f' • undo: {self.history.undo_stack[-1][0]}' if self.history.can_undo() else ''))
+
+    def registration_summary(self):
+        lines = []
+        for side in core.SIDES:
+            mm = core.mm_per_px(self.p, side)
+            lines.append(f'{side.title()} scale: ' + (f'{mm:.4f} mm/px' + ('' if side in self.p['calibration'] else ' (via registration)') if mm else 'not calibrated'))
+        r = self.p.get('registration')
+        if not r:
+            lines.append('Registration: none (needs paired landmarks)')
+        else:
+            mm = lambda v: f' ({v:.3f} mm)' if v is not None else ''
+            loo = f"{r['loo_rms_px']:.2f} px{mm(r['loo_rms_mm'])}" if r['loo_rms_px'] is not None else 'n/a (add more landmarks)'
+            lines.append(f"Registration ({r['model']}, {r['n']} pairs{', mirrored' if r['mirrored'] else ''}):\n"
+                         f"  fit RMS {r['rms_px']:.2f} px{mm(r['rms_mm'])}, max {r['max_px']:.2f} px\n  leave-one-out RMS {loo}\n"
+                         f"  scale {r['scale']:.4f}, rotation {r['rotation_deg']:.1f}°")
+        return '\n'.join(lines)
+
+    # --- components ------------------------------------------------------
+    def edit_part(self):
+        s = self.parts.selection()
+        if not s: return self.error('Select a component first')
+        r = s[0]; c = self.p['parts'][r]
+        w = tk.Toplevel(self); w.title(f'Edit {r}'); w.transient(self); w.grab_set(); fr = ttk.Frame(w, padding=14); fr.pack(fill='both', expand=True)
+        vals = [tk.StringVar(value=v) for v in (r, c['kind'], c['mark'], ','.join(c['pins']))]
+        for i, (label, v) in enumerate(zip(('Reference', 'Type', 'Marking / verified part number', 'Pins (comma separated)'), vals)):
+            ttk.Label(fr, text=label).grid(row=i, column=0, sticky='w', pady=4); ttk.Entry(fr, textvariable=v, width=40).grid(row=i, column=1, pady=4)
+
+        def commit():
+            ref, kind, mark, pins = (v.get() for v in vals)
+            out = self.mutate(f'edit {r}', core.edit_part, r, kind, mark, ref, [x for x in pins.split(',')])
+            if out:
+                w.destroy()
+                if self.parts.exists(out): self.parts.selection_set(out)
+        ttk.Button(fr, text='Apply', command=commit).grid(row=4, column=1, sticky='e', pady=8)
+
+    def delete_part(self):
+        s = self.parts.selection()
+        if s and messagebox.askyesno('Delete component', 'Delete component and related connections and measurements?', parent=self):
+            self.mutate(f'delete {s[0]}', core.delete_part, s[0])
+
+    # --- landmarks ---------------------------------------------------------
+    def new_landmark(self):
+        label = self.askstr('Landmark', 'Label (e.g. mounting hole top-left):')
+        if label:
+            lid = self.mutate('add landmark', core.add_landmark, label)
+            if isinstance(lid, str): self.lm_tree.selection_set(lid); self.set_mode('landmark')
+
+    def delete_landmark(self):
+        s = self.lm_tree.selection()
+        if s: self.mutate('delete landmark', core.delete_landmark, s[0])
+
+    def compute_registration(self):
+        r = self.mutate('compute registration', core.compute_registration, self.reg_model.get())
+        if isinstance(r, dict):
+            messagebox.showinfo('Registration', self.registration_summary(), parent=self)
+
+    # --- connections & measurements -------------------------------------
+    def endpoint_dialog(self, title, fields, callback):
+        ends = core.endpoints(self.p)
+        if len(ends) < 2: return self.error('Add at least two pins first')
+        w = tk.Toplevel(self); w.title(title); w.transient(self); w.grab_set(); fr = ttk.Frame(w, padding=14); fr.pack(fill='both', expand=True); vars_ = []
+        for i, (label, choices, default) in enumerate([('Endpoint A', ends, ends[0]), ('Endpoint B', ends, ends[1])] + fields):
+            ttk.Label(fr, text=label).grid(row=i, column=0, sticky='w', pady=4); v = tk.StringVar(value=default); vars_.append(v)
+            (ttk.Combobox(fr, textvariable=v, values=choices, state='readonly', width=40) if choices else ttk.Entry(fr, textvariable=v, width=42)).grid(row=i, column=1, padx=5, pady=4)
+
+        def commit():
+            if self.mutate(title, lambda p: callback(p, *[v.get() for v in vars_])): w.destroy()
+        ttk.Button(fr, text='Record', command=commit).grid(row=len(vars_), column=1, sticky='e', pady=8)
+
+    def connection(self):
+        self.endpoint_dialog('Record connection', [('Evidence state', core.STATES, 'inferred'), ('Evidence / conditions', None, '')],
+                             lambda p, a, b, s, e: core.add_connection(p, a, b, s, e))
+
+    def delete_connection(self):
+        s = self.net_tree.selection()
+        if s and messagebox.askyesno('Delete connection', 'Delete this connection record? The audit trail keeps a note of the deletion.', parent=self):
+            self.mutate('delete connection', core.delete_connection, s[0])
+
+    def change_state(self):
+        s = self.net_tree.selection()
+        if not s: return self.error('Select a connection record first')
+        e = core.find_connection(self.p, s[0]); w = tk.Toplevel(self); w.title('Change evidence state'); w.transient(self); w.grab_set()
+        fr = ttk.Frame(w, padding=14); fr.pack(fill='both', expand=True)
+        ttk.Label(fr, text=f"{e['a']} ↔ {e['b']}  (currently {core.STATE_LABELS[e['state']]}, source {e['source']})").grid(row=0, column=0, columnspan=2, sticky='w')
+        st = tk.StringVar(value=e['state']); ev = tk.StringVar()
+        ttk.Label(fr, text='New state').grid(row=1, column=0, sticky='w', pady=5); ttk.Combobox(fr, textvariable=st, values=core.STATES, state='readonly', width=40).grid(row=1, column=1, pady=5)
+        ttk.Label(fr, text='Evidence for change').grid(row=2, column=0, sticky='w', pady=5); ttk.Entry(fr, textvariable=ev, width=42).grid(row=2, column=1, pady=5)
+        ttk.Label(fr, text='Verified (electrical) requires direct equivalence confirmed by measurement AND inspection/documentation.\nA continuity beep alone is not sufficient.',
+                  wraplength=460, foreground='#8a4b00').grid(row=3, column=0, columnspan=2, pady=5)
+
+        def commit():
+            if st.get() == 'electrical' and e['state'] != 'electrical' and not messagebox.askyesno('Confirm verification', 'Mark this link as verified electrical connectivity?', parent=w): return
+            if self.mutate('change evidence state', core.set_connection_state, e['id'], st.get(), ev.get()): w.destroy()
+        ttk.Button(fr, text='Apply', command=commit).grid(row=4, column=1, sticky='e', pady=8)
+
+    def show_report(self):
+        try: r = core.connectivity_report(self.p)
+        except Exception as e: return self.error(e)
+        lines = [f"Verified nets: {len(r['verified_nets'])}"] + [f"{core.STATE_LABELS[k]}: {len(v)}" for k, v in r['candidates_and_unknowns'].items()] + [f"Unresolved endpoints: {len(r['unresolved_endpoints'])}"]
+        messagebox.showinfo('Connectivity report', '\n'.join(lines), parent=self)
+
+    def measure(self):
+        self.endpoint_dialog('Record measurement', [('Mode', list(core.MEASUREMENT_MODES), 'resistance'), ('Numeric value', None, ''), ('Unit', None, 'ohm'),
+                                                    ('Power state / instrument / polarity', None, 'Unpowered; meter: ')], lambda p, *a: core.add_measurement(p, *a))
+
+    def show_measure(self):
+        s = self.meas.selection()
+        if s: messagebox.showinfo('Measurement', json.dumps(next(m for m in self.p['measurements'] if m['id'] == s[0]), indent=2), parent=self)
+
+    def show_nets(self):
+        try: messagebox.showinfo('Verified nets', json.dumps(core.graph(self.p), indent=2), parent=self)
+        except Exception as e: self.error(e)
+
+    def export(self):
+        f = filedialog.askdirectory(title='Select export folder')
+        if not f: return
+        try:
+            try: ns = core.export(self.p, f)
+            except FileExistsError as fe:
+                if not messagebox.askyesno('Overwrite export', str(fe) + '\n\nOverwrite these files?', parent=self): return
+                ns = core.export(self.p, f, overwrite=True)
+            messagebox.showinfo('Export complete', f'{len(ns)} verified nets exported. SVG, CSV, JSON, connectivity report and KiCad XML netlist saved.', parent=self)
+        except Exception as e:
+            self.error(e)
+
+    # --- vision aids -------------------------------------------------------
+    def ocr(self):
+        p = self.image_path()
+        if not p: return self.error('Import photo first')
+        sel = self.parts.selection()
+        if not sel: return self.error('Select a component first; OCR uses a crop around its marker')
+        c = self.p['parts'][sel[0]]
+        if c['side'] != self.side.get(): return self.error('Select correct board side')
+        try:
+            import subprocess, tempfile
+            rad = simpledialog.askfloat('OCR', 'Crop radius as fraction of image width (0.01–0.4)', initialvalue=.04, minvalue=.01, maxvalue=.4, parent=self)
+            if rad is None: return
+            with Image.open(p) as im, tempfile.TemporaryDirectory() as td:
+                x, y = c['x'] * im.width, c['y'] * im.height; r = rad * im.width
+                crop = im.crop((max(0, int(x - r)), max(0, int(y - r)), min(im.width, int(x + r)), min(im.height, int(y + r))))
+                crop = ImageOps.autocontrast(crop.convert('L')); crop.thumbnail((1600, 1600)); fn = Path(td) / 'crop.png'; crop.save(fn)
+                out = subprocess.run(['tesseract', str(fn), 'stdout', '--psm', '6'], capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+            messagebox.showinfo('OCR candidates — verify manually', out or 'No text recognized', parent=self)
+        except Exception as e:
+            self.error('OCR requires Tesseract installed on PATH. ' + str(e))
+
+    def trace_candidates(self):
+        p = self.image_path()
+        if not p: return self.error('Import photo first')
+        try:
+            import cv2, numpy as np
+            with Image.open(p) as im: im.thumbnail((2000, 2000)); a = np.array(im.convert('RGB'))
+            gray = cv2.cvtColor(a, cv2.COLOR_RGB2GRAY); edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 50, 130)
+            lines = cv2.HoughLinesP(edges, 1, np.pi / 180, 45, minLineLength=25, maxLineGap=7); overlay = a.copy()
+            for line in ([] if lines is None else lines[:3000]):
+                x1, y1, x2, y2 = map(int, line[0]); cv2.line(overlay, (x1, y1), (x2, y2), (255, 80, 0), 1)
+            w = tk.Toplevel(self); w.title('Visual line candidates — NOT electrical connectivity'); img = Image.fromarray(overlay); img.thumbnail((1000, 720))
+            ph = ImageTk.PhotoImage(img); lbl = ttk.Label(w, image=ph); lbl.image = ph; lbl.pack()
+            ttk.Label(w, text='Edges include silkscreen, pads, components and reflections. Do not treat as copper nets.').pack(pady=8)
+        except Exception as e:
+            self.error('Install optional OpenCV dependency. ' + str(e))
+
+    # --- AI ------------------------------------------------------------------
+    def ask(self):
+        if self.busy: return
+        m = self.model.get().strip(); q = self.question.get('1.0', 'end').strip(); p = json.loads(json.dumps(self.p))
+        imgs = [self.folder / n for n in p['images'].values()] if self.include.get() and self.folder else []
+        if not m or not q: return self.error('Enter installed model name and task')
+        self.busy = True; self.status.set('Waiting for local Ollama (up to 180 seconds)…')
+
+        def run():
+            try:
+                res = ai.ask_local(m, q, p, imgs); self.after(0, lambda: self.finish_ai(res))
+            except Exception as e:
+                self.after(0, lambda msg=str(e): self.finish_ai('ERROR: ' + msg, False))
+        threading.Thread(target=run, daemon=True).start()
+
+    def finish_ai(self, res, ok=True):
+        self.busy = False; self.ai_text.delete('1.0', 'end'); self.ai_text.insert('1.0', res)
+        if ok: self.p['ai_reviews'].append({'source': 'local Ollama', 'text': res}); self.dirty = True
+        self.status.set('AI response received — review manually' if ok else 'Local AI unavailable')
+
+    def handover(self):
+        f = filedialog.askdirectory(title='Export context for external agent')
+        if not f: return
+        if not messagebox.askyesno('Agent handover', 'Export project context, including notes and measurements, for manual review before sharing?', parent=self): return
+        try:
+            ai.handover(self.p, f, self.question.get('1.0', 'end').strip())
+            messagebox.showinfo('Exported', 'Review AGENT_TASK.md and project-context.json before sharing. Photos are not copied automatically.', parent=self)
+        except Exception as e:
+            self.error(e)
+
+    def import_review(self):
+        f = filedialog.askopenfilename(filetypes=[('Text/JSON', '*.txt *.md *.json'), ('All files', '*')])
+        if not f: return
+        try:
+            if Path(f).stat().st_size > 2_000_000: raise ValueError('Agent response too large')
+            res = Path(f).read_text(encoding='utf-8'); self.p['ai_reviews'].append({'source': 'external agent / unverified', 'text': res})
+            self.ai_text.delete('1.0', 'end'); self.ai_text.insert('1.0', res); self.dirty = True
+        except Exception as e:
+            self.error(e)
+
+    def help(self):
+        messagebox.showinfo('Workflow', '1. New project, then import front/back photos (File → Stitch for overlapping shots).\n'
+                            '2. Rotate/mirror each side for viewing; place 4+ landmarks on both sides and compute registration. Calibrate scale.\n'
+                            '3. Click to add parts, select a part and locate pins. Components on the other side are shown projected (dashed).\n'
+                            '4. Record candidate connections and measurements. Mark verified (electrical) only after verification.\n'
+                            '5. Export verified nets, connectivity report and SVG. Ctrl+Z / Ctrl+Y undo/redo.\n'
+                            '6. Optional local Ollama or external agent handover.\nSee Setup & Downloads, README.md and docs/AI_ENGINEERING_PROTOCOL.md.', parent=self)
+
+
+def main(): Studio().mainloop()
+
+
+if __name__ == '__main__': main()
