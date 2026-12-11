@@ -1,12 +1,15 @@
 # PCB Reverse Engineering Studio
 
-**Free, open-source • Windows & Linux • Offline-first • Alpha v0.2.0**
+**Free, open-source • Windows & Linux • Offline-first • Alpha v0.3.0**
 
 A desktop workbench for reconstructing electrical connectivity from actual PCB photographs, component identification and technician-verified measurements. No paid AI API or website is required. Local AI is optional, and its findings remain hypotheses until independently verified.
 
 ## What works today
 
-- Local projects with front/back PCB image import, zoom/pan, manual component and pin annotation.
+- Local projects with front/back PCB image import, smooth zoom/pan (only the visible region is rendered, so large photos stay responsive), per-side 90° rotation and mirror view, and two-photo stitching for boards larger than one shot (optional OpenCV; rejected automatically when the match is weak).
+- Front/back registration from paired landmarks (similarity or affine, mirror detected automatically) with **quantified alignment error**: fit RMS, worst residual per landmark, and leave-one-out prediction error in pixels and millimetres. Parts on the other side are shown projected (dashed) to help locate pads and vias.
+- Scale calibration from two points a known distance apart; the other side's scale is derived through the registration. Live cursor position in px and mm.
+- Editable annotations (rename with automatic record updates, change type/marking/pins, move markers, locate pins) with undo/redo (Ctrl+Z / Ctrl+Y). Undo never erases the audit trail.
 - Optional Tesseract OCR of component crops and OpenCV visual-line candidate preview.
 - Evidence-based connectivity with five separate classes: **verified (electrical)**, **visual candidate**, **inferred candidate**, **unknown / inconclusive** and **rejected**. Only verified records form nets; every other class stays separate in the data model, the UI and the exports (connectivity-report.json). Endpoints with no verified link are listed as unresolved.
 - AI or imported proposals can never be created as verified. A person can reclassify a record only through an explicit dialog that requires written evidence; every change is kept in the record's history and the project audit trail.
@@ -15,7 +18,7 @@ A desktop workbench for reconstructing electrical connectivity from actual PCB p
 - Optional local Ollama vision-model assistant, manual external agent task export and notes import.
 - Built-in Help → Setup & Downloads with installation instructions, model configuration, official links and installed-tool checks.
 
-**Limitations:** Alpha software. No automatic component detection, copper segmentation, multilayer reconstruction, boardview generation, native editable KiCad schematic, direct cloud AI API, trained PCB-specific model or binary installer yet. The generic SVG and XML netlist are not a validated KiCad schematic. Hidden copper cannot be recovered reliably from exterior photos. Do not use output for manufacture or safety-critical decisions without independent verification.
+**Limitations:** Alpha software. Registration accuracy has been measured only on the synthetic demo board so far, not on a real two-sided board. No automatic component detection, copper segmentation, multilayer reconstruction, boardview generation, native editable KiCad schematic, direct cloud AI API, trained PCB-specific model or binary installer yet. The generic SVG and XML netlist are not a validated KiCad schematic. Hidden copper cannot be recovered reliably from exterior photos. Do not use output for manufacture or safety-critical decisions without independent verification.
 
 ## Download and install
 
@@ -59,7 +62,7 @@ The app's AI HTTP request goes to 127.0.0.1:11434 only on explicit user action, 
 
 ## First project
 
-Open examples/demo_board with Open project. This is a synthetic training fixture, not a real PCB or physical measurement. Create a separate folder for each real project. Import both sides, add components and pins, record candidate connections and measurements, then verify direct electrical equivalence before marking links electrical. A continuity beep alone does not prove a direct copper connection. Green overlay lines represent recorded electrical links, not physical trace paths. Export to an empty separate folder. Unresolved links do not merge into verified nets; contradictory rejected links block verified export.
+Open examples/demo_board with Open project. This is a synthetic two-sided training fixture (regenerate with `python scripts/make_demo_board.py`), not a real PCB or physical measurement. It shows every evidence class, five landmarks, a calibration and a registration; switch Side to back to see the front parts projected onto the mirrored back photo. Create a separate folder for each real project. Import both sides, add components and pins, record candidate connections and measurements, then verify direct electrical equivalence before marking links electrical. A continuity beep alone does not prove a direct copper connection. Green overlay lines represent recorded electrical links, not physical trace paths. Export to an empty separate folder. Unresolved links do not merge into verified nets; contradictory rejected links block verified export.
 
 ## Development and testing
 

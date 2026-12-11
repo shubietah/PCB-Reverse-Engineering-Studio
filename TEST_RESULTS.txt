@@ -1,6 +1,64 @@
 PCB Reverse Engineering Studio — test record
 ============================================
 
+## v0.3.0 Alpha (M1 imaging & alignment) — 2026-12-11
+Environment: Ubuntu Linux container, Python 3.12.3, Pillow 12.3.0, OpenCV 4.14.0, NumPy 2.x, Xvfb display.
+Command: PCB_STUDIO_REQUIRE_GUI=1 xvfb-run -a python -m unittest discover -s tests -v
+Result: 40 tests, all PASS.
+
+test_non_loopback_refused (test_ai_mock.MockOllama.test_non_loopback_refused) ... ok
+test_redirect_not_followed (test_ai_mock.MockOllama.test_redirect_not_followed) ... ok
+test_request_contains_protocol_and_project (test_ai_mock.MockOllama.test_request_contains_protocol_and_project) ... ok
+test_candidate_excluded (test_core.Tests.test_candidate_excluded) ... ok
+test_conflict (test_core.Tests.test_conflict) ... ok
+test_export (test_core.Tests.test_export) ... ok
+test_handover (test_core.Tests.test_handover) ... ok
+test_invalid (test_core.Tests.test_invalid) ... ok
+test_transitive (test_core.Tests.test_transitive) ... ok
+test_affine_recovery (test_geometry.GeometryTests.test_affine_recovery) ... ok
+test_degenerate_inputs (test_geometry.GeometryTests.test_degenerate_inputs) ... ok
+test_invert_compose (test_geometry.GeometryTests.test_invert_compose) ... ok
+test_noise_is_reported_not_hidden (test_geometry.GeometryTests.test_noise_is_reported_not_hidden) ... ok
+test_similarity_recovery_proper_and_mirrored (test_geometry.GeometryTests.test_similarity_recovery_proper_and_mirrored) ... ok
+test_view_matrix_matches_pil_transpose (test_geometry.GeometryTests.test_view_matrix_matches_pil_transpose) ... ok
+test_back_side_shows_registered_front_parts (test_gui_smoke.GuiSmoke.test_back_side_shows_registered_front_parts) ... ok
+test_open_render_export (test_gui_smoke.GuiSmoke.test_open_render_export) ... ok
+test_setup_window_opens (test_gui_smoke.GuiSmoke.test_setup_window_opens) ... ok
+test_view_transform_round_trip_and_undo (test_gui_smoke.GuiSmoke.test_view_transform_round_trip_and_undo) ... ok
+test_history_limit (test_m1.EditingAndUndo.test_history_limit) ... ok
+test_pin_edit_guarded (test_m1.EditingAndUndo.test_pin_edit_guarded) ... ok
+test_rename_updates_records (test_m1.EditingAndUndo.test_rename_updates_records) ... ok
+test_undo_redo_keeps_audit (test_m1.EditingAndUndo.test_undo_redo_keeps_audit) ... ok
+test_affine_needs_three_and_invalidation (test_m1.RegistrationAccuracy.test_affine_needs_three_and_invalidation) ... ok
+test_click_noise_prediction_error (test_m1.RegistrationAccuracy.test_click_noise_prediction_error) ... ok
+test_demo_project_and_images_are_consistent (test_m1.RegistrationAccuracy.test_demo_project_and_images_are_consistent) ... ok
+test_image_replacement_clears_side_alignment (test_m1.RegistrationAccuracy.test_image_replacement_clears_side_alignment) ... ok
+test_round_trip_and_calibration (test_m1.RegistrationAccuracy.test_round_trip_and_calibration) ... ok
+test_ai_cannot_create_verified (test_schema.SchemaTests.test_ai_cannot_create_verified) ... ok
+test_csv_formula_neutralised (test_schema.SchemaTests.test_csv_formula_neutralised) ... ok
+test_delete_part_and_connection_audited (test_schema.SchemaTests.test_delete_part_and_connection_audited) ... ok
+test_export_refuses_overwrite_and_reports_classes (test_schema.SchemaTests.test_export_refuses_overwrite_and_reports_classes) ... ok
+test_image_hash_detects_change (test_schema.SchemaTests.test_image_hash_detects_change) ... ok
+test_tampered_ai_verified_rejected_on_load (test_schema.SchemaTests.test_tampered_ai_verified_rejected_on_load) ... ok
+test_unknown_state_is_kept_separate (test_schema.SchemaTests.test_unknown_state_is_kept_separate) ... ok
+test_unknown_version_rejected (test_schema.SchemaTests.test_unknown_version_rejected) ... ok
+test_unsafe_image_path_rejected (test_schema.SchemaTests.test_unsafe_image_path_rejected) ... ok
+test_v1_project_migrates_and_round_trips (test_schema.SchemaTests.test_v1_project_migrates_and_round_trips) ... ok
+test_overlapping_shift_is_recovered (test_vision.StitchTests.test_overlapping_shift_is_recovered) ... ok
+test_unrelated_photos_rejected (test_vision.StitchTests.test_unrelated_photos_rejected) ... ok
+
+Quantified alignment error (synthetic two-sided demo board, examples/demo_board, ground_truth.json):
+- Back photo simulated as mirrored, rotated 4°, 18 px/mm vs front 20 px/mm.
+- Landmarks: 4 mounting holes + 1 via, each click perturbed by up to ±1.5 px (seeded).
+- Recovered: mirrored = true, scale within 0.005 of 1.1111, rotation within 0.3° of 4°.
+- Four held-out vias (never used as landmarks): projected-vs-true error < 3.0 px (< 0.15 mm) — test_m1.RegistrationAccuracy.test_click_noise_prediction_error.
+- A deliberately misplaced landmark is identified as the worst residual (test_affine_needs_three_and_invalidation).
+Stitching: synthetic textured image split into overlapping halves is re-assembled with < 1.5 px RMS; unrelated photos are rejected.
+Large-photo rendering (48 MP 8000×6000, 1400×880 window, Xvfb): fit redraw 0.10 s, 8× zoom redraw 0.02 s, pan render 0.02 s.
+
+NOT TESTED: registration on a REAL two-sided board (M1 gate item still open), stitching of real photos with
+parallax, live Ollama, Tesseract end-to-end, KiCad import, interactive mouse workflows beyond the smoke tests.
+
 ## v0.2.0 Alpha (M0 gate + schema v2) — 2026-12-11
 Environment: Ubuntu Linux container, Python 3.12.3, Pillow 12.3.0, OpenCV 4.14.0 (opencv-python per requirements-vision.txt), Xvfb display.
 Command: PCB_STUDIO_REQUIRE_GUI=1 xvfb-run -a python -m unittest discover -s tests -v

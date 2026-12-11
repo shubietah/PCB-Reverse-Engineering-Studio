@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "name": "Synthetic training board",
+  "images": {
+    "front": "front.png"
+  },
+  "parts": {
+    "C1": {
+      "kind": "capacitor",
+      "mark": "",
+      "side": "front",
+      "x": 0.22727272727272727,
+      "y": 0.34285714285714286,
+      "pins": {
+        "1": [
+          0.22727272727272727,
+          0.3142857142857143
+        ],
+        "2": [
+          0.22727272727272727,
+          0.37142857142857144
+        ]
+      }
+    },
+    "U1": {
+      "kind": "unknown IC",
+      "mark": "",
+      "side": "front",
+      "x": 0.5,
+      "y": 0.4857142857142857,
+      "pins": {
+        "1": [
+          0.42727272727272725,
+          0.4857142857142857
+        ],
+        "2": [
+          0.5727272727272728,
+          0.4857142857142857
+        ],
+        "3": [
+          0.5,
+          0.5928571428571429
+        ]
+      }
+    },
+    "R1": {
+      "kind": "resistor",
+      "mark": "",
+      "side": "front",
+      "x": 0.7727272727272727,
+      "y": 0.34285714285714286,
+      "pins": {
+        "1": [
+          0.7727272727272727,
+          0.3142857142857143
+        ],
+        "2": [
+          0.7727272727272727,
+          0.37142857142857144
+        ]
+      }
+    }
+  },
+  "connections": [
+    {
+      "a": "C1:1",
+      "b": "U1:1",
+      "state": "electrical",
+      "evidence": "Synthetic test fixture only; not physical measurement"
+    },
+    {
+      "a": "U1:2",
+      "b": "R1:1",
+      "state": "visual",
+      "evidence": "Synthetic illustration"
+    },
+    {
+      "a": "C1:2",
+      "b": "R1:2",
+      "state": "inferred",
+      "evidence": "Synthetic candidate"
+    }
+  ],
+  "measurements": [],
+  "notes": "Synthetic demo; all data illustrative.",
+  "ai_reviews": []
+}
