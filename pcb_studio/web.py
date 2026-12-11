@@ -220,6 +220,7 @@ def make_handler(ws, token, port_ref):
             except ValueError:
                 raise ApiError(411, 'Content-Length required')
             if n < 0 or n > MAX_BODY:
+                self.close_connection = True  # the unread body must not be parsed as another request
                 raise ApiError(413, 'request body too large')
             try:
                 data = json.loads(self.rfile.read(n) or b'{}')

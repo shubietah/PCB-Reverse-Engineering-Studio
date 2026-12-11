@@ -92,8 +92,10 @@ class Security(WebBase):
         path = '/api/v1/projects/demo/action'
         self.assertEqual(self.req('POST', path, raw=b'x', headers={'Content-Type': 'text/plain'})[0], 415)
         self.assertEqual(self.req('POST', path, raw=b'{', headers={'Content-Type': 'application/json'})[0], 400)
-        big = b'{"a":"' + b'x' * (web.MAX_BODY + 1) + b'"}'
-        self.assertEqual(self.req('POST', path, raw=big, headers={'Content-Type': 'application/json'})[0], 413)
+        # Declared size over the limit: refused from the header alone, before any body is read. (Sending the
+        # whole oversized body would race the server closing the connection and fail with a broken pipe.)
+        self.assertEqual(self.req('POST', path, raw=b'{}', headers={'Content-Type': 'application/json',
+                                                                  'Content-Length': str(web.MAX_BODY + 1)})[0], 413)
         self.assertEqual(self.req('PUT', path, body={})[0], 405)
         self.assertEqual(self.act('eval', {})[0], 400)
 
