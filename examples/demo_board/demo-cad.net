@@ -1,0 +1,10 @@
+(export (version "E")
+  (design (source "synthetic-demo") (tool "hand-written fixture: SYNTHETIC, not a real design"))
+  (components
+    (comp (ref "C1") (value "C") (footprint "C_0805"))
+    (comp (ref "U1") (value "IC") (footprint "SOT-23"))
+    (comp (ref "R1") (value "R") (footprint "R_0805")))
+  (nets
+    (net (code "1") (name "/IN") (node (ref "C1") (pin "1")) (node (ref "U1") (pin "1")))
+    (net (code "2") (name "/OUT") (node (ref "U1") (pin "2")) (node (ref "R1") (pin "1")))
+    (net (code "3") (name "GND") (node (ref "C1") (pin "2")) (node (ref "R1") (pin "2")) (node (ref "U1") (pin "3")))))

@@ -40,11 +40,14 @@ Photograph markings square-on with raking light; OCR results are candidates to c
 ### Knowledgebase
 Stored per user (Windows %APPDATA%\PCBStudio\knowledge.sqlite, Linux ~/.local/share/pcb-studio/knowledge.sqlite). Import packs or datasheet PDFs from the Library tab. Nothing is downloaded or bundled. See docs/KNOWLEDGEBASE.md for the pack format.
 
+## Instruments and CAD
+No drivers are needed: export readings from your meter's PC software or data logger as CSV/TSV and use Measurements → Import instrument CSV. For CAD comparison, export a netlist from KiCad (File → Export → Netlist, KiCad format) and use Nets → Compare with CAD netlist. See docs/VERIFICATION.md.
+
 ## Verify an installation
 From the source root, with the virtual environment's Python:
 python -m unittest discover -s tests -v
 On a headless Linux machine prefix the command with xvfb-run -a (package xvfb). Help → Setup & Downloads → Downloads & checks shows the Studio version, project schema, Python, Tk, Pillow, OpenCV, Tesseract, Ollama and KiCad CLI status.
-Projects created by earlier versions (schema 1–3) open automatically and are upgraded to schema 4 when saved; keep a backup copy if you also use an older version.
+Projects created by earlier versions (schema 1–4) open automatically and are upgraded to schema 5 when saved; keep a backup copy if you also use an older version.
 
 ## Troubleshooting
 If setup fails, verify Python/Tk, permissions and dependency compatibility. If the Ollama model is missing, check ollama list and the exact tag. If OCR fails, verify tesseract is on PATH. If the computer lacks GPU memory, choose a smaller model or CPU processing. Do not expose the Ollama server to the Internet.

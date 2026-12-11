@@ -28,6 +28,8 @@ jobs:
       - name: Unit, mocked AI and GUI smoke tests (Windows; OCR tests skip without Tesseract)
         if: runner.os == 'Windows'
         run: python -m unittest discover -s tests -v
-      - name: Detection benchmark on held-out synthetic boards
+      - name: Detection and copper benchmarks on held-out synthetic boards
         if: runner.os == 'Linux' && matrix.python == '3.12'
-        run: python scripts/benchmark_detection.py
+        run: |
+          python scripts/benchmark_detection.py
+          python scripts/benchmark_copper.py

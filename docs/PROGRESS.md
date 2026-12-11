@@ -9,8 +9,9 @@ Each agent records commit/PR, test command, result, fixture provenance, known li
 | M0 Alpha prototype + setup screen | **Gate met in CI (pending merge)** | Core, mocked-AI and GUI smoke tests on Windows and Linux (Xvfb), Python 3.11/3.12 — see TEST_RESULTS.txt and the PR's Actions run |
 | M1 Professional UI, registration, calibration, undo/redo | **Implemented; gate partly met** | Alignment error quantified on synthetic ground truth (TEST_RESULTS.txt). Real two-sided board validation still required |
 | M2 Component library, OCR, detection | **Implemented; gate met on synthetic data only** | Held-out synthetic precision 0.79 / recall 0.83; every knowledgebase fact cited; no automatic verified merges (identification never touches connectivity). Real-board benchmark outstanding |
-| M3 Traces, pads, vias, verification queue, instrument import | Next | — |
-| M4–M9 | Not started | — |
+| M3 Traces, pads, vias, verification queue, instrument import | **Implemented; gate met on synthetic data / fixtures** | CAD comparison tool with precision/recall/false joins; safe measurement records enforced in the data model. Real KiCad project comparison outstanding |
+| M4 Native KiCad schematic, ERC, boardview | Next | — |
+| M5–M9 | Not started | — |
 
 ## Checkpoint log
 
@@ -36,3 +37,9 @@ Each agent records commit/PR, test command, result, fixture provenance, known li
 - Fixtures: examples/knowledge/example-pack.json is fictional; synthetic boards generated from seeds.
 - Limitations: detection baseline misses round parts and mask-coloured parts; no trained model yet; OCR accuracy on real markings unknown; no bundled real marking data (by design: licensing).
 - Next: M3 visible trace/pad/via extraction, verification queue, instrument CSV import.
+
+### 2026-12-11 — v0.5.0 Alpha: M3 verification (branch m3-copper-verification-instruments, stacked on M2)
+- Added: schema v5 (measurement power state/instrument/source/raw), verification queue + Verify tab, copper.py (surface-copper candidates) with synthetic routed boards (no same-layer crossings; hidden-layer routes excluded from visible truth), netlist.py (KiCad s-expr/XML, comparison), instruments.py (CSV/TSV), docs/VERIFICATION.md, CI copper benchmark.
+- Tests: 70 pass. New: test_m3 (10), GUI queue/CAD compare and copper candidates (2).
+- Limitations: copper candidates are surface-only and synthetic-validated; vendor-specific instrument formats beyond generic CSV untested; vias are not followed across sides yet.
+- Next: M4 — native editable KiCad schematic export with generic symbols and verified nets, ERC-style checks, boardview export/import.

@@ -1,6 +1,36 @@
 PCB Reverse Engineering Studio — test record
 ============================================
 
+## v0.5.0 Alpha (M3 verification) — 2026-12-11
+Environment: as v0.4.0 (Ubuntu container, Python 3.12.3, Tesseract 5.3.4, OpenCV 4.14.0, Xvfb).
+Command: PCB_STUDIO_REQUIRE_GUI=1 xvfb-run -a python -m unittest discover -s tests -v
+Result: 70 tests, all PASS.
+
+test_verify_queue_and_cad_compare (test_gui_smoke.GuiSmoke.test_verify_queue_and_cad_compare) ... ok
+test_visible_copper_candidates_from_routed_board (test_gui_smoke.GuiSmoke.test_visible_copper_candidates_from_routed_board) ... ok
+test_demo_against_cad_fixture (test_m3.Cad.test_demo_against_cad_fixture) ... ok
+test_false_join_detected_and_xml_round_trip (test_m3.Cad.test_false_join_detected_and_xml_round_trip) ... ok
+test_hostile_inputs (test_m3.Cad.test_hostile_inputs) ... ok
+test_header_csv_with_overload_rows (test_m3.Instruments.test_header_csv_with_overload_rows) ... ok
+test_semicolon_decimal_comma_and_headerless (test_m3.Instruments.test_semicolon_decimal_comma_and_headerless) ... ok
+test_resistance_on_powered_board_refused (test_m3.MeasurementSafety.test_resistance_on_powered_board_refused) ... ok
+test_v4_measurements_migrate_without_guessing_power_state (test_m3.MeasurementSafety.test_v4_measurements_migrate_without_guessing_power_state) ... ok
+test_verification_needs_unpowered_reading_for_same_pair (test_m3.MeasurementSafety.test_verification_needs_unpowered_reading_for_same_pair) ... ok
+test_order_and_contradiction_first (test_m3.Queue.test_order_and_contradiction_first) ... ok
+test_held_out_synthetic_links (test_m3.VisibleCopper.test_held_out_synthetic_links) ... ok
+
+Visible-copper benchmark (python scripts/benchmark_copper.py) — SYNTHETIC routed boards, scored against surface-visible connections:
+- Tuning seeds 0–14: precision 1.00, recall 0.87.
+- Held-out seeds 2000–2039 (40 boards): precision 0.948, recall 0.816; 6/40 boards had at least one false join; 0.23 s per board.
+These are VISUAL candidates only; they enter the verification queue and are never verified automatically.
+CAD comparison: demo board vs synthetic demo-cad.net: verified-pair precision 1.0, recall 1/5, 0 false joins, 2 split nets (expected: only
+one link is verified in the demo). Deliberate false join detected; Studio's own verified.net re-imports identically; DTD/entities, unbalanced and
+over-deep input rejected.
+Measurement safety: resistance/continuity/diode/capacitance on a powered board refused; promotion with a powered/unknown or mismatched reading refused.
+
+NOT TESTED: real instrument exports (formats vary by vendor), real KiCad projects, copper detection on real photos (reflections, HASL,
+lacquered or coloured masks), cross-side via following.
+
 ## v0.4.0 Alpha (M2 identification) — 2026-12-11
 Environment: Ubuntu Linux container, Python 3.12.3, Pillow 12.3.0, OpenCV 4.14.0, pypdf 6.x, Tesseract 5.3.4, SQLite 3.45.1 (FTS5), Xvfb.
 Command: PCB_STUDIO_REQUIRE_GUI=1 xvfb-run -a python -m unittest discover -s tests -v
