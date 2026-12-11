@@ -1,6 +1,26 @@
 PCB Reverse Engineering Studio — test record
 ============================================
 
+## v0.8.0 Alpha (M6 analysis and reports) — 2026-12-11
+Environment: as v0.7.0.
+Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v
+Result: 105 tests, all PASS. New M6 tests:
+
+test_analysis_diagnosis_and_report (test_gui_smoke.GuiSmoke.test_analysis_diagnosis_and_report) ... ok
+test_incomplete_stage_and_contradiction (test_m6.Analysis.test_incomplete_stage_and_contradiction) ... ok
+test_ldo_rails_power_tree_and_blocks (test_m6.Analysis.test_ldo_rails_power_tree_and_blocks) ... ok
+test_only_verified_links_and_candidate_names_marked (test_m6.Analysis.test_only_verified_links_and_candidate_names_marked) ... ok
+test_safety_gate_and_outcome (test_m6.Diagnosis.test_safety_gate_and_outcome) ... ok
+test_value_and_voltage_parsing (test_m6.Helpers.test_value_and_voltage_parsing) ... ok
+test_export_includes_report_and_analysis (test_m6.Reports.test_export_includes_report_and_analysis) ... ok
+test_html_and_markdown (test_m6.Reports.test_html_and_markdown) ... ok
+
+Fixture: a synthetic adjustable-LDO circuit built in the test (U1 VIN/GND/VOUT/ADJ, C1/C2, R1 240R / R2 720R feedback, R3 10K pull-up to an
+MCU reset pin). Found: VIN/VOUT supply and ground rails, U1 power stage "supported by verified nets and confirmed pin names", two decoupling
+capacitors, feedback divider ratio 0.75 (Vout needs Vref from the exact datasheet), one pull-up; divider resistors are not double-reported as
+pull-ups. Downgrading a link to inferred removes the hypothesis that depended on it. A rejected-link contradiction stops the analysis.
+Diagnosis: mains entry refused without the safety acknowledgement; "resolved" refused without a verified outcome.
+
 ## v0.7.0 Alpha (M5 AI manager and proposals) — 2026-12-11
 Environment: as v0.6.0 plus anthropic 1.17.0 and keyring 25.7.0 (requirements-cloud.txt); no OS credential store backend in the container.
 Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v
