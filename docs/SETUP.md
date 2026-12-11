@@ -21,13 +21,23 @@ Core-only dependency: Pillow. Optional vision: OpenCV and NumPy. Tesseract is a 
 3. Start the local Ollama service if it is not already running (ollama serve). The application expects 127.0.0.1:11434.
 4. From the application source root, optionally create the specialist prompt configuration:
    ollama create pcb-engineer -f docs/Modelfile
-5. In AI assistant enter pcb-engineer or the exact locally installed model tag. Choose Include PCB photos only when required. Ask a specific engineering question. Verify all output independently.
+5. In AI assistant press Refresh: Studio lists the installed models (photo-capable ones are named in the status line). You can also use Download model… to have the local Ollama server pull a model. Choose pcb-engineer or another installed tag. Choose Include PCB photos only when required. Ask a specific engineering question. Verify all output independently.
 6. To test offline operation, disable Internet access after the dependencies and weights are installed. Use local model tags only; Ollama cloud configuration is outside Studio's control.
 
 The custom configuration and operating protocol teach a workflow by prompting, not model-weight training. For actual training see AI_TRAINING_PLAN.md. No model is bundled. Download sizes and RAM/VRAM needs vary. No API credentials are needed for local processing.
 
+Answers that follow the JSON response contract in AI_ENGINEERING_PROTOCOL.md become **proposals** in the AI assistant tab: candidate connections, candidate part identities and suggested checks. Accept one (with a reviewer note) to record it as a visual/inferred/unknown candidate with source "ai", or reject it. A model that claims a connection is "verified" is downgraded to an inferred candidate; endpoints that do not exist in the project are dropped and listed.
+
 ## External agents
-Export external agent task, inspect AGENT_TASK.md and project-context.json, share only approved material and manually attach relevant photos if authorized. Import the returned text/JSON as unverified notes. Direct hosted API integration is future work.
+Export agent task, inspect AGENT_TASK.md and project-context.json, share only approved material and manually attach relevant photos if authorized. Import agent answer reads the returned text/JSON into the same proposal review list.
+
+## Cloud AI (optional, off by default)
+Studio can send a request to Anthropic Claude, OpenAI or Google Gemini, but only when you ask, after a preview, and within a monthly spending cap.
+1. Install the optional packages: python -m pip install -r requirements-cloud.txt (the Anthropic SDK and keyring).
+2. AI assistant → Cloud AI settings & keys: set a monthly cap in USD (0 keeps cloud AI disabled). For Claude the default model is claude-opus-5-5 with list prices filled in; for OpenAI and Gemini enter the model name and its current prices. Optionally let Claude retry a declined request on a fallback model (on by default; counted at 1.25× in the estimate).
+3. Keys: "Save key in OS credential store" uses Windows Credential Manager, macOS Keychain or the Linux Secret Service (GNOME Keyring/KWallet). Alternatives: the ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY environment variable, a key for this session only, or for Claude a profile from ant auth login. Keys are never written to projects, settings or logs.
+4. Ask cloud AI… shows the exact message, the photos that would be sent (only if Include PCB photos is ticked; downscaled JPEG copies), the destination and the worst-case cost. Tick the consent box and press Send. Changing anything requires a new preview.
+What is sent: parts, pins, pin names, identifications, connection records and measurements. Not sent: project name, notes, audit trail, file names, hashes or earlier AI answers. The provider's own data-retention terms apply. Spending is recorded (without content) in cloud-ai.json next to the knowledgebase.
 
 ## Optional vision and knowledge features
 Two-photo stitching (File → Stitch two photos), component detection and trace-candidate preview need OpenCV and NumPy; datasheet PDF indexing needs pypdf. All three are in requirements-vision.txt (installed by the setup scripts). Core annotation, registration, calibration and the knowledgebase need only Pillow and Python's built-in SQLite.

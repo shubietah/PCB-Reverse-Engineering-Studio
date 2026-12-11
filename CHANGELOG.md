@@ -1,4 +1,10 @@
 # Changelog
+## 0.7.0 Alpha — M5 AI manager and proposals
+- Schema v6: AI proposals (connection / identification / check) kept apart from the evidence graph until a person accepts or rejects them with a note; accepted connections are recorded with source "ai" as visual, inferred or unknown, never verified. Raw answers are kept with their SHA-256.
+- Answer parser for the protocol's JSON contract: "verified" claims downgraded to inferred, unknown endpoints/components dropped and listed, duplicates skipped.
+- Local AI manager: Ollama version and installed models (photo-capable flagged), model download through the local server.
+- Optional cloud adapters: Anthropic Claude (official SDK; default claude-opus-5-5, effort high, refusal fallback on by default), OpenAI and Google Gemini (REST). Send preview bound to a digest, explicit consent, minimised project context, monthly cap on worst-case cost with a content-free spending ledger, keys in the OS credential store (keyring), environment variable or session only.
+- Agent answers imported into the same review queue. Setup & Downloads shows Ollama and cloud AI status. New optional requirements-cloud.txt.
 ## 0.6.0 Alpha — M4 schematic, ERC and boardview
 - Native editable KiCad 7+ schematic export (schematic.kicad_sch) from VERIFIED nets only: generic per-component symbols, net labels, unresolved pins left unconnected, unverified records listed on the sheet, deterministic UUIDs.
 - KiCad round-trip check (kicad-cli netlist export compared with the verified graph); kicad-cli found on PATH or in the default Windows install folder.

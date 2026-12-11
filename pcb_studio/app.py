@@ -4,7 +4,8 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 import uuid, threading, json
 from PIL import Image, ImageTk, ImageOps
-from . import core, ai, geometry, knowledge, netlist, instruments, kicad_sch, boardview, __version__
+from . import core, ai, geometry, knowledge, netlist, instruments, kicad_sch, boardview, cloud, __version__
+from . import proposals as aiprop
 from .history import History
 from .setup import show_setup
 
@@ -27,7 +28,7 @@ class Studio(tk.Tk):
         self.p = core.new_project(); self.folder = None; self.side = tk.StringVar(value='front')
         self.zoom = 1.0; self.photo = None; self.click_mode = 'part'; self.dirty = False; self.busy = False
         self.history = History(); self._img_cache = (None, None); self._calib_first = None; self._render_pending = False
-        self.iw = self.ih = 0; self.s = 1.0; self.kb = None; self.proposals = []; self.lookup_results = []
+        self.iw = self.ih = 0; self.s = 1.0; self.kb = None; self.proposals = []; self.lookup_results = []; self.session_keys = {}
         self.protocol('WM_DELETE_WINDOW', self.close_app)
         st = ttk.Style(self); st.theme_use('clam'); st.configure('TButton', padding=5)
         st.configure('Header.TLabel', font=('TkDefaultFont', 18, 'bold'), foreground='#155c42'); st.configure('Treeview', rowheight=24)
@@ -207,17 +208,35 @@ class Studio(tk.Tk):
                   wraplength=300, foreground='#55756a').pack(anchor='w')
 
     def _ai_tab(self, at):
-        ttk.Label(at, text='Local Ollama model').pack(anchor='w'); self.model = tk.StringVar(value='')
-        ttk.Entry(at, textvariable=self.model).pack(fill='x', pady=2)
-        ttk.Button(at, text='Download & configure AI', command=lambda: show_setup(self)).pack(fill='x', pady=2)
+        row = ttk.Frame(at); row.pack(fill='x')
+        ttk.Label(row, text='Local model').pack(side='left'); self.model = tk.StringVar(value='')
+        self.model_box = ttk.Combobox(row, textvariable=self.model, width=22); self.model_box.pack(side='left', fill='x', expand=True, padx=2)
+        ttk.Button(row, text='Refresh', command=self.refresh_models).pack(side='left')
+        self.local_state = tk.StringVar(value='Local AI: not checked'); ttk.Label(at, textvariable=self.local_state, foreground='#55756a', wraplength=300).pack(anchor='w')
+        row = ttk.Frame(at); row.pack(fill='x')
+        ttk.Button(row, text='Download model…', command=self.pull_model).pack(side='left', fill='x', expand=True)
+        ttk.Button(row, text='Setup help', command=lambda: show_setup(self)).pack(side='left', fill='x', expand=True)
         ttk.Label(at, text='Question / engineering task').pack(anchor='w')
-        self.question = tk.Text(at, height=5, wrap='word'); self.question.insert('1.0', 'Review the components and propose the next safe verification checks.'); self.question.pack(fill='x')
-        self.include = tk.BooleanVar(value=False); ttk.Checkbutton(at, text='Include PCB photos (local only)', variable=self.include).pack(anchor='w')
+        self.question = tk.Text(at, height=4, wrap='word'); self.question.insert('1.0', 'Review the components and propose the next safe verification checks.'); self.question.pack(fill='x')
+        self.include = tk.BooleanVar(value=False); ttk.Checkbutton(at, text='Include PCB photos', variable=self.include).pack(anchor='w')
         self.include_refs = tk.BooleanVar(value=True); ttk.Checkbutton(at, text='Include cited knowledgebase references', variable=self.include_refs).pack(anchor='w')
-        for t, f in [('Ask local model', self.ask), ('Export external agent task', self.handover), ('Import agent findings as notes', self.import_review)]:
-            ttk.Button(at, text=t, command=f).pack(fill='x', pady=2)
-        self.ai_text = tk.Text(at, height=12, wrap='word'); self.ai_text.pack(fill='both', expand=True)
-        ttk.Label(at, text='AI output is never merged into verified nets automatically.', wraplength=290).pack(pady=3)
+        row = ttk.Frame(at); row.pack(fill='x')
+        ttk.Button(row, text='Ask local model', command=self.ask).pack(side='left', fill='x', expand=True)
+        ttk.Button(row, text='Ask cloud AI…', command=self.ask_cloud).pack(side='left', fill='x', expand=True)
+        row = ttk.Frame(at); row.pack(fill='x')
+        ttk.Button(row, text='Export agent task', command=self.handover).pack(side='left', fill='x', expand=True)
+        ttk.Button(row, text='Import agent answer', command=self.import_review).pack(side='left', fill='x', expand=True)
+        ttk.Button(at, text='Cloud AI settings & keys…', command=self.cloud_settings).pack(fill='x', pady=(2, 0))
+        ttk.Label(at, text='AI proposals awaiting review').pack(anchor='w', pady=(6, 0))
+        self.ai_tree = ttk.Treeview(at, columns=('kind', 'origin'), show='tree headings', height=6, selectmode='browse')
+        self.ai_tree.heading('#0', text='Proposal'); self.ai_tree.heading('kind', text='Kind'); self.ai_tree.heading('origin', text='From')
+        self.ai_tree.column('#0', width=170); self.ai_tree.column('kind', width=70); self.ai_tree.column('origin', width=80); self.ai_tree.pack(fill='x')
+        self.ai_tree.bind('<<TreeviewSelect>>', lambda e: self.show_ai_proposal())
+        row = ttk.Frame(at); row.pack(fill='x')
+        ttk.Button(row, text='Accept as candidate…', command=lambda: self.decide_ai(True)).pack(side='left', fill='x', expand=True)
+        ttk.Button(row, text='Reject…', command=lambda: self.decide_ai(False)).pack(side='left', fill='x', expand=True)
+        self.ai_text = tk.Text(at, height=8, wrap='word'); self.ai_text.pack(fill='both', expand=True)
+        ttk.Label(at, text='AI output is never verified. Accepted proposals become visual/inferred/unknown candidates (source "ai").', wraplength=300, foreground='#55756a').pack(pady=3)
 
     # --- helpers ---------------------------------------------------------
     def error(self, e): messagebox.showerror('PCB Studio', str(e), parent=self)
@@ -555,7 +574,7 @@ class Studio(tk.Tk):
             self.lm_tree.insert('', 'end', iid=lm['id'], text=lm['label'], values=('✓' if lm['front'] else '—', '✓' if lm['back'] else '—', f'{res:.1f} px' if res is not None else ''))
         if lsel and self.lm_tree.exists(lsel[0]): self.lm_tree.selection_set(lsel[0])
         self.reg_text.set(self.registration_summary())
-        self.update_library_panel(); self.refresh_queue()
+        self.update_library_panel(); self.refresh_queue(); self.refresh_ai_proposals()
         self.redraw()
         self.status.set(f'{len(self.p["parts"])} components • {len(self.p["connections"])} connection records • {len(self.p["measurements"])} readings'
                         + (' • unsaved' if self.dirty else '') + (f' • undo: {self.history.undo_stack[-1][0]}' if self.history.can_undo() else ''))
@@ -1074,25 +1093,190 @@ class Studio(tk.Tk):
             self.error('Install optional OpenCV dependency. ' + str(e))
 
     # --- AI ------------------------------------------------------------------
+    def refresh_models(self):
+        st = ai.local_status()
+        names = [m['name'] for m in st['models']]
+        self.model_box['values'] = names
+        if st['running']:
+            vis = [m['name'] for m in st['models'] if m['vision']]
+            self.local_state.set(f"Ollama {st['version']} running: {len(names)} models" + (f"; photo-capable: {', '.join(vis)}" if vis else '; no photo-capable model'))
+            if names and not self.model.get(): self.model.set((vis or names)[0])
+        else:
+            self.local_state.set('Ollama not running or not installed (Help → Setup & Downloads). Everything else works offline.')
+        return st
+
+    def pull_model(self):
+        name = self.askstr('Download local model', 'Ollama model name to download (e.g. qwen2.5vl:7b). This uses the Ollama registry and may be several GB:', 'qwen2.5vl:7b')
+        if not name or self.busy: return
+        self.busy = True; self.status.set(f'Ollama is downloading {name}…')
+
+        def run():
+            try: res = ai.pull_model(name.strip()); msg = f'{name}: {res}'
+            except Exception as e: msg = f'Download failed: {e}'
+            self.after(0, lambda: (setattr(self, 'busy', False), self.status.set(msg), self.refresh_models()))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _ai_inputs(self):
+        q = self.question.get('1.0', 'end').strip()
+        imgs = [self.folder / n for n in self.p['images'].values()] if self.include.get() and self.folder else []
+        return q, imgs, (self.kb_references() if self.include_refs.get() else '')
+
     def ask(self):
         if self.busy: return
-        m = self.model.get().strip(); q = self.question.get('1.0', 'end').strip(); p = json.loads(json.dumps(self.p))
-        imgs = [self.folder / n for n in p['images'].values()] if self.include.get() and self.folder else []
-        if not m or not q: return self.error('Enter installed model name and task')
-        refs = self.kb_references()
+        m = self.model.get().strip(); q, imgs, refs = self._ai_inputs(); p = json.loads(json.dumps(self.p))
+        if not m or not q: return self.error('Choose an installed model (Refresh) and enter a task')
         self.busy = True; self.status.set('Waiting for local Ollama (up to 180 seconds)…')
 
         def run():
             try:
-                res = ai.ask_local(m, q, p, imgs, references=refs); self.after(0, lambda: self.finish_ai(res))
+                res = ai.ask_local(m, q, p, imgs, references=refs); self.after(0, lambda: self.finish_ai(res, 'local Ollama', m, 'local'))
             except Exception as e:
-                self.after(0, lambda msg=str(e): self.finish_ai('ERROR: ' + msg, False))
+                self.after(0, lambda msg=str(e): self.finish_ai('ERROR: ' + msg, ok=False))
         threading.Thread(target=run, daemon=True).start()
 
-    def finish_ai(self, res, ok=True):
+    def finish_ai(self, res, label='AI', model='', kind='local', ok=True):
         self.busy = False; self.ai_text.delete('1.0', 'end'); self.ai_text.insert('1.0', res)
-        if ok: self.p['ai_reviews'].append({'source': 'local Ollama', 'text': res}); self.dirty = True
-        self.status.set('AI response received — review manually' if ok else 'Local AI unavailable')
+        if not ok:
+            return self.status.set('AI request failed')
+        r = aiprop.record(self.p, res, label, model, kind); self.dirty = True
+        self.refresh_ai_proposals()
+        extra = (f"; {len(r['dropped'])} items dropped" if r['dropped'] else '') + (f"; {len(r['warnings'])} warnings" if r['warnings'] else '')
+        self.status.set(f"{label}: {len(r['ids'])} proposals awaiting review{extra}")
+        if r['dropped'] or r['warnings']:
+            self.ai_text.insert('end', '\n\n--- Studio check of this answer ---\n' + '\n'.join(r['warnings'] + r['dropped']))
+
+    def refresh_ai_proposals(self):
+        if not hasattr(self, 'ai_tree'): return
+        self.ai_tree.delete(*self.ai_tree.get_children())
+        for pr in self.p.get('proposals', []):
+            if pr['status'] == 'pending':
+                self.ai_tree.insert('', 'end', iid=pr['id'], text=aiprop.describe(pr), values=(pr['kind'], pr['origin'].get('label', '')))
+
+    def show_ai_proposal(self):
+        s = self.ai_tree.selection()
+        if not s: return
+        pr = core.find_proposal(self.p, s[0])
+        self.ai_text.delete('1.0', 'end'); self.ai_text.insert('1.0', aiprop.describe(pr) + '\n\n' + json.dumps(pr['data'], indent=2, ensure_ascii=False)
+                                                               + f"\n\nFrom: {pr['origin'].get('label')} {pr['origin'].get('model', '')}")
+
+    def decide_ai(self, accept):
+        s = self.ai_tree.selection()
+        if not s: return self.error('Select a proposal first')
+        pr = core.find_proposal(self.p, s[0])
+        what = 'Accept as an UNVERIFIED candidate' if accept else 'Reject'
+        note = self.askstr('AI proposal', f'{what}: {aiprop.describe(pr)}\nReviewer note (why):', '')
+        if note is None: return
+        try: self.mutate(('accept' if accept else 'reject') + ' AI proposal', core.decide_proposal, s[0], accept, note)
+        except Exception as e: self.error(e)
+
+    def ask_cloud(self):
+        if self.busy: return
+        q, imgs, refs = self._ai_inputs()
+        w = tk.Toplevel(self); w.title('Send to cloud AI — preview'); w.transient(self); self._last_dialog = w
+        top = ttk.Frame(w, padding=6); top.pack(fill='x')
+        ttk.Label(top, text='Provider').pack(side='left'); prov = tk.StringVar(value='anthropic')
+        ttk.Combobox(top, textvariable=prov, values=list(cloud.PROVIDERS), state='readonly', width=12).pack(side='left', padx=4)
+        txt = tk.Text(w, width=110, height=28, wrap='word'); txt.pack(fill='both', expand=True, padx=6)
+        agree = tk.BooleanVar(value=False); state = {}
+        chk = ttk.Checkbutton(w, variable=agree); chk.pack(anchor='w', padx=6)
+        bottom = ttk.Frame(w, padding=6); bottom.pack(fill='x')
+
+        def preview(*_):
+            agree.set(False); txt.configure(state='normal'); txt.delete('1.0', 'end')
+            try:
+                state['pv'] = cloud.build_preview(prov.get(), q, self.p, imgs, refs)
+                key, where = cloud.get_key(prov.get(), self.session_keys)
+                txt.insert('1.0', f'Credential: {where}\n' + cloud.preview_text(state['pv']))
+                chk.configure(text=f"I have reviewed this and consent to send it to {cloud.PROVIDERS[prov.get()]['label']}")
+            except Exception as e:
+                state.pop('pv', None); txt.insert('1.0', f'Cannot prepare the request: {e}'); chk.configure(text='')
+            txt.configure(state='disabled')
+
+        def send():
+            pv = state.get('pv')
+            if not pv or not agree.get(): return self.error('Tick the consent box after reviewing the preview')
+            digest = pv['digest']; w.destroy(); self.busy = True; self.status.set(f"Sending to {pv['host']}…")
+
+            def run():
+                try:
+                    r = cloud.send(pv, digest, self.session_keys)
+                    self.after(0, lambda: (self.finish_ai(r['text'], r['label'], r['model'], 'cloud'), self.status.set(self.status.get() + f" • cost ≈ ${r['cost_usd']:.4f}")))
+                except Exception as e:
+                    self.after(0, lambda msg=str(e): self.finish_ai('ERROR: ' + msg, ok=False))
+            threading.Thread(target=run, daemon=True).start()
+        prov.trace_add('write', preview)
+        ttk.Button(bottom, text='Settings & keys…', command=self.cloud_settings).pack(side='left')
+        ttk.Button(bottom, text='Refresh preview', command=preview).pack(side='left', padx=4)
+        ttk.Button(bottom, text='Cancel', command=w.destroy).pack(side='right')
+        ttk.Button(bottom, text='Send', command=send).pack(side='right', padx=4)
+        preview()
+        return state
+
+    def cloud_settings(self):
+        s = cloud.load_settings()
+        w = tk.Toplevel(self); w.title('Cloud AI settings (optional)'); w.transient(self); self._last_dialog = w
+        f = ttk.Frame(w, padding=8); f.pack(fill='both', expand=True)
+        ttk.Label(f, text='Cloud AI is optional and off until you set a monthly cap. Every request shows a preview and needs your consent. '
+                          'Keys are kept in the OS credential store, an environment variable or for this session only — never in project or settings files.',
+                  wraplength=520).grid(row=0, column=0, columnspan=3, sticky='w')
+        cap = tk.StringVar(value=str(s['monthly_cap_usd'])); fb = tk.BooleanVar(value=s['fallbacks'])
+        ttk.Label(f, text='Monthly cap (USD)').grid(row=1, column=0, sticky='w'); ttk.Entry(f, textvariable=cap, width=10).grid(row=1, column=1, sticky='w')
+        ttk.Label(f, text=f'Spent this month: ${cloud.spent_this_month(s):.4f}').grid(row=1, column=2, sticky='w')
+        ttk.Checkbutton(f, text='Claude: let the API retry a declined request on a fallback model (counted at 1.25× in the cost estimate)', variable=fb).grid(row=2, column=0, columnspan=3, sticky='w')
+        prov = tk.StringVar(value='anthropic')
+        ttk.Label(f, text='Provider').grid(row=3, column=0, sticky='w')
+        ttk.Combobox(f, textvariable=prov, values=list(cloud.PROVIDERS), state='readonly', width=12).grid(row=3, column=1, sticky='w')
+        fields = {k: tk.StringVar() for k in ('model', 'price_in', 'price_out', 'max_output_tokens')}
+        labels = {'model': 'Model name', 'price_in': 'USD per 1M input tokens', 'price_out': 'USD per 1M output tokens', 'max_output_tokens': 'Max output tokens'}
+        for i, k in enumerate(fields):
+            ttk.Label(f, text=labels[k]).grid(row=4 + i, column=0, sticky='w'); ttk.Entry(f, textvariable=fields[k], width=30).grid(row=4 + i, column=1, columnspan=2, sticky='w')
+        note = tk.StringVar(); keyst = tk.StringVar()
+        ttk.Label(f, textvariable=note, wraplength=520, foreground='#55756a').grid(row=8, column=0, columnspan=3, sticky='w')
+        ttk.Label(f, textvariable=keyst).grid(row=9, column=0, columnspan=3, sticky='w')
+        cur = {'p': 'anthropic'}
+
+        def stash():
+            c = s['providers'][cur['p']]
+            c['model'] = fields['model'].get().strip()
+            for k in ('price_in', 'price_out'):
+                v = fields[k].get().strip(); c[k] = float(v) if v not in ('', 'None') else None
+            c['max_output_tokens'] = max(256, int(fields['max_output_tokens'].get() or 16000))
+
+        def load(*_):
+            if cur['p'] != prov.get():
+                try: stash()
+                except ValueError as e: return self.error(e)
+            cur['p'] = prov.get(); c = s['providers'][cur['p']]
+            for k in fields: fields[k].set('' if c.get(k) is None else str(c[k]))
+            note.set(cloud.PROVIDERS[cur['p']]['price_note'] + ' Keys: ' + cloud.PROVIDERS[cur['p']]['keys_url'])
+            keyst.set('Key: ' + cloud.get_key(cur['p'], self.session_keys)[1] + ('' if cloud.keyring_backend() else ' • OS credential store not available'))
+        prov.trace_add('write', load)
+
+        def set_key(store):
+            k = simpledialog.askstring('API key', f"{cloud.PROVIDERS[cur['p']]['label']} API key:", show='•', parent=w)
+            if not k: return
+            try:
+                if store: cloud.store_key(cur['p'], k)
+                else: self.session_keys[cur['p']] = k.strip()
+            except Exception as e: return self.error(e)
+            load()
+
+        def remove_key():
+            cloud.delete_key(cur['p']); self.session_keys.pop(cur['p'], None); load()
+
+        def save():
+            try:
+                stash(); s['monthly_cap_usd'] = max(0.0, float(cap.get() or 0)); s['fallbacks'] = fb.get(); cloud.save_settings(s)
+            except Exception as e: return self.error(e)
+            w.destroy(); self.status.set('Cloud AI settings saved')
+        row = ttk.Frame(f); row.grid(row=10, column=0, columnspan=3, sticky='we', pady=6)
+        ttk.Button(row, text='Save key in OS credential store…', command=lambda: set_key(True)).pack(side='left')
+        ttk.Button(row, text='Use key for this session…', command=lambda: set_key(False)).pack(side='left', padx=4)
+        ttk.Button(row, text='Remove key', command=remove_key).pack(side='left')
+        row = ttk.Frame(f); row.grid(row=11, column=0, columnspan=3, sticky='e')
+        ttk.Button(row, text='Save', command=save).pack(side='left', padx=4); ttk.Button(row, text='Cancel', command=w.destroy).pack(side='left')
+        load()
+        return {'save': save, 'fields': fields, 'cap': cap, 'prov': prov}
 
     def handover(self):
         f = filedialog.askdirectory(title='Export context for external agent')
@@ -1109,10 +1293,10 @@ class Studio(tk.Tk):
         if not f: return
         try:
             if Path(f).stat().st_size > 2_000_000: raise ValueError('Agent response too large')
-            res = Path(f).read_text(encoding='utf-8'); self.p['ai_reviews'].append({'source': 'external agent / unverified', 'text': res})
-            self.ai_text.delete('1.0', 'end'); self.ai_text.insert('1.0', res); self.dirty = True
+            res = Path(f).read_text(encoding='utf-8')
         except Exception as e:
-            self.error(e)
+            return self.error(e)
+        self.finish_ai(res, 'external agent', Path(f).name, 'agent')
 
     def help(self):
         messagebox.showinfo('Workflow', '1. New project, then import front/back photos (File → Stitch for overlapping shots).\n'

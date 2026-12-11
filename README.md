@@ -1,6 +1,6 @@
 # PCB Reverse Engineering Studio
 
-**Free, open-source • Windows & Linux • Offline-first • Alpha v0.6.0**
+**Free, open-source • Windows & Linux • Offline-first • Alpha v0.7.0**
 
 A desktop workbench for reconstructing electrical connectivity from actual PCB photographs, component identification and technician-verified measurements. No paid AI API or website is required. Local AI is optional, and its findings remain hypotheses until independently verified.
 
@@ -21,10 +21,11 @@ A desktop workbench for reconstructing electrical connectivity from actual PCB p
 - **Engineering rule check (ERC)**: supply pins joined to ground pins, several pins of one part on one net, verified links supported only by a high-resistance reading, unresolved pins of confirmed parts, unconfirmed identities. Contradictions block the schematic and boardview exports.
 - **Boardview** (`boardview.brd`, the text BRD format opened by OpenBoardView): parts and located pins on the front-photo frame (in mils when calibrated; back-side parts mapped through the registration), verified nets only; every pin without a verified net gets its own `UNRESOLVED_…` net. Import a text BRD to compare it with the verified graph. Selecting a connection highlights its whole verified net on the photo.
 - Verified netlist JSON, generic net-labelled SVG, CSV tables, KiCad-style XML netlist exchange and project snapshot.
-- Optional local Ollama vision-model assistant, manual external agent task export and notes import.
+- **AI assistant with review queue**: local Ollama models (installed models listed, photo-capable ones flagged, model download through the local Ollama server), external-agent task export, and answers parsed into **proposals** (candidate connections, part identities, suggested checks) that you accept as unverified candidates or reject, each with a note. A model claiming "verified" is downgraded to inferred; endpoints that do not exist are dropped.
+- **Optional cloud AI** (Anthropic Claude, OpenAI, Google Gemini), off by default: exact send preview and explicit consent for every request, minimised project data (no name, notes, audit trail or file names), photos only when ticked, a monthly spending cap enforced on the worst-case cost, and API keys kept in the OS credential store, an environment variable or the session only.
 - Built-in Help → Setup & Downloads with installation instructions, model configuration, official links and installed-tool checks.
 
-**Limitations:** Alpha software. Registration accuracy has been measured only on the synthetic demo board so far, not on a real two-sided board. Component detection is a baseline measured only on synthetic boards (precision ≈0.79, recall ≈0.83 at IoU 0.5) and misses round parts. Copper candidates are surface-only. No multilayer reconstruction, real KiCad symbol/footprint library mapping, live cross-probing with KiCad or OpenBoardView, direct cloud AI API, trained PCB-specific model or binary installer yet. The generated KiCad schematic uses generic symbols and has been round-trip-checked only with KiCad 7.0.11 on synthetic boards. Hidden copper cannot be recovered reliably from exterior photos. Do not use output for manufacture or safety-critical decisions without independent verification.
+**Limitations:** Alpha software. Registration accuracy has been measured only on the synthetic demo board so far, not on a real two-sided board. Component detection is a baseline measured only on synthetic boards (precision ≈0.79, recall ≈0.83 at IoU 0.5) and misses round parts. Copper candidates are surface-only. No multilayer reconstruction, real KiCad symbol/footprint library mapping, live cross-probing with KiCad or OpenBoardView, trained PCB-specific model or binary installer yet. The OpenAI and Gemini adapters have been tested only against mocked servers; the Claude adapter uses the official Anthropic SDK and was also tested against a mock. The generated KiCad schematic uses generic symbols and has been round-trip-checked only with KiCad 7.0.11 on synthetic boards. Hidden copper cannot be recovered reliably from exterior photos. Do not use output for manufacture or safety-critical decisions without independent verification.
 
 ## Download and install
 

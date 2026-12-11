@@ -1,5 +1,5 @@
 """GUI smoke tests. Skipped when Tk or a display is unavailable (CI provides Xvfb on Linux)."""
-import os, shutil, tempfile, unittest
+import json, os, shutil, tempfile, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 try:
@@ -154,6 +154,39 @@ class GuiSmoke(unittest.TestCase):
                 self.assertIn('equal', s.p['audit'][-1]['detail']); self.assertNotIn('DIFFERENT', s.p['audit'][-1]['detail'])
         finally:
             filedialog.askopenfilename, messagebox.showinfo, messagebox.showerror = orig
+
+    def test_ai_proposals_review_and_cloud_preview(self):
+        from tkinter import filedialog, simpledialog
+        from pcb_studio import core
+        os.environ['PCB_STUDIO_CLOUD_CONFIG'] = str(Path(self.tmp.name) / 'cloud.json')
+        s = self.s
+        ans = Path(self.tmp.name) / 'answer.json'
+        ans.write_text(json.dumps({'summary': 's', 'candidate_connections': [{'a': 'U1:2', 'b': 'C1:2', 'status': 'verified', 'evidence': 'trace'}],
+                                   'components': [{'reference': 'U1', 'candidate_mpn': 'TEST-1'}]}), encoding='utf-8')
+        orig = filedialog.askopenfilename, simpledialog.askstring
+        filedialog.askopenfilename = lambda **k: str(ans); simpledialog.askstring = lambda *a, **k: 'looks plausible'
+        try:
+            s.import_review(); s.update()
+            self.assertEqual(len(s.ai_tree.get_children()), 2)
+            nets = core.graph(s.p)
+            for pid in list(s.ai_tree.get_children()):
+                s.ai_tree.selection_set(pid); s.decide_ai(True)
+            self.assertEqual(len(s.ai_tree.get_children()), 0)
+            e = [c for c in s.p['connections'] if c['source'] == 'ai'][0]
+            self.assertEqual(e['state'], 'inferred'); self.assertEqual(core.graph(s.p), nets)
+            self.assertEqual(s.p['parts']['U1']['identification']['status'], 'candidate')
+            s.undo(); s.update(); self.assertEqual(len(s.ai_tree.get_children()), 1)
+        finally:
+            filedialog.askopenfilename, simpledialog.askstring = orig
+        st = s.refresh_models()
+        self.assertIn('Ollama', s.local_state.get())
+        d = s.cloud_settings(); d['cap'].set('2.5'); d['save']()
+        from pcb_studio import cloud
+        self.assertEqual(cloud.load_settings()['monthly_cap_usd'], 2.5)
+        state = s.ask_cloud(); s.update()
+        self.assertIn('claude-opus-5-5', state['pv']['model']); self.assertNotIn(s.p['name'], state['pv']['user'])
+        s._last_dialog.destroy()
+        os.environ.pop('PCB_STUDIO_CLOUD_CONFIG', None)
 
     def test_setup_window_opens(self):
         import tkinter as tk
