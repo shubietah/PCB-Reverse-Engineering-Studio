@@ -1510,7 +1510,9 @@ class Studio(tk.Tk):
                             '6. Optional local Ollama or external agent handover.\nSee Setup & Downloads, README.md and docs/AI_ENGINEERING_PROTOCOL.md.', parent=self)
 
 
-def main(): Studio().mainloop()
+def main():
+    from .cli import main as cli_main
+    raise SystemExit(cli_main())
 
 
 if __name__ == '__main__': main()

@@ -1,6 +1,6 @@
 # PCB Reverse Engineering Studio
 
-**Free, open-source • Windows & Linux • Offline-first • Alpha v0.9.0**
+**Free, open-source • Windows & Linux • Offline-first • Alpha v0.10.0**
 
 A desktop workbench for reconstructing electrical connectivity from actual PCB photographs, component identification and technician-verified measurements. No paid AI API or website is required. Local AI is optional, and its findings remain hypotheses until independently verified.
 
@@ -32,6 +32,17 @@ A desktop workbench for reconstructing electrical connectivity from actual PCB p
 **Limitations:** Alpha software. Registration accuracy has been measured only on the synthetic demo board so far, not on a real two-sided board. Component detection is a baseline measured only on synthetic boards (precision ≈0.79, recall ≈0.83 at IoU 0.5) and misses round parts. Copper candidates are surface-only. No multilayer reconstruction, real KiCad symbol/footprint library mapping, live cross-probing with KiCad or OpenBoardView, trained PCB-specific model or binary installer yet. The OpenAI and Gemini adapters have been tested only against mocked servers; the Claude adapter uses the official Anthropic SDK and was also tested against a mock. The generated KiCad schematic uses generic symbols and has been round-trip-checked only with KiCad 7.0.11 on synthetic boards. Hidden copper cannot be recovered reliably from exterior photos. Do not use output for manufacture or safety-critical decisions without independent verification.
 
 ## Download and install
+
+### Installers (no Python needed)
+
+Installers are attached to each [GitHub release](https://github.com/shubietah/PCB-Reverse-Engineering-Studio/releases), along with a `SHA256SUMS` file. You can also download them from the "Build installers" workflow run of any pull request.
+- **Windows 10/11 x64:** run `PCB-Studio-<version>-windows-x64-setup.exe`. It installs for your user only, without administrator rights, and adds a Start menu entry and an uninstaller. The installer is not code-signed yet, so SmartScreen may warn; check the checksum first.
+- **Ubuntu 22.04+ / Debian 12+ x64:** `sudo apt install ./pcb-studio_<version>_amd64.deb`, then start "PCB Reverse Engineering Studio" from the applications menu or run `pcb-studio`.
+- **Other x64 Linux:** unpack `pcb-studio-<version>-linux-x86_64.tar.gz` and run `pcb-studio-<version>/pcb-studio`.
+
+Check an installation with `pcb-studio-cli --selftest`. Tesseract, KiCad and Ollama remain optional separate installs; see Help → Setup & Downloads. To build the installers yourself, see [docs/BUILDING.md](docs/BUILDING.md).
+
+### From source
 
 Download the [source ZIP](https://github.com/shubietah/PCB-Reverse-Engineering-Studio/archive/refs/heads/main.zip) or clone:
 
