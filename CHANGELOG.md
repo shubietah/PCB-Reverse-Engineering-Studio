@@ -1,4 +1,9 @@
 # Changelog
+## 0.8.0 Alpha — M6 analysis and reports
+- analysis.py: rails, power stages and block hypotheses (decoupling, pull-up/down, divider, feedback divider with marking ratio) from verified nets, pin names and identities only; every hypothesis carries evidence, assumptions and a confirming check.
+- Schema v7: diagnosis log (symptom, hazard class, linked readings, alternative causes, next safe check, verified outcome) with a safety acknowledgement for mains, high-voltage and battery-pack equipment.
+- report.py: engineering report as self-contained HTML (print to PDF) or Markdown; exports now include report.html and analysis.json.
+- Analysis tab in the GUI. Fix: a refused diagnosis entry keeps its dialog open.
 ## 0.7.0 Alpha — M5 AI manager and proposals
 - Schema v6: AI proposals (connection / identification / check) kept apart from the evidence graph until a person accepts or rejects them with a note; accepted connections are recorded with source "ai" as visual, inferred or unknown, never verified. Raw answers are kept with their SHA-256.
 - Answer parser for the protocol's JSON contract: "verified" claims downgraded to inferred, unknown endpoints/components dropped and listed, duplicates skipped.

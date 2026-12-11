@@ -188,6 +188,31 @@ class GuiSmoke(unittest.TestCase):
         s._last_dialog.destroy()
         os.environ.pop('PCB_STUDIO_CLOUD_CONFIG', None)
 
+    def test_analysis_diagnosis_and_report(self):
+        from tkinter import filedialog
+        s = self.s
+        a = s.run_analysis(); self.assertTrue(a['ok']); self.assertIn('Coverage', s.an_text.get('1.0', 'end'))
+        d = s.diagnosis_dialog(); d['symptom'].set('No output'); d['hazard'].set('mains'); s.update()
+        n = len(s.p.get('diagnosis', []))
+        from tkinter import messagebox
+        orig_err = messagebox.showerror; errs = []; messagebox.showerror = lambda *a, **k: errs.append(a)
+        try:
+            d['ok']()  # refused: hazard not acknowledged
+        finally:
+            messagebox.showerror = orig_err
+        self.assertTrue(errs); self.assertEqual(len(s.p['diagnosis']), n)
+        d['ack'].set(True); d['next'].set('Unpowered resistance check'); d['ok'](); s.update()
+        self.assertEqual(len(s.diag_tree.get_children()), n + 1)
+        s.diag_tree.selection_set(s.diag_tree.get_children()[-1]); s.show_diagnosis()
+        self.assertIn('qualified procedures', s.an_text.get('1.0', 'end'))
+        out = Path(self.tmp.name) / 'r.md'
+        orig = filedialog.asksaveasfilename; filedialog.asksaveasfilename = lambda **k: str(out)
+        try:
+            s.save_report()
+        finally:
+            filedialog.asksaveasfilename = orig
+        self.assertIn('## Diagnosis log', out.read_text(encoding='utf-8'))
+
     def test_setup_window_opens(self):
         import tkinter as tk
         from pcb_studio.setup import show_setup

@@ -22,7 +22,7 @@ from pathlib import Path
 from collections import defaultdict
 from . import geometry
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 STATES = ('inferred', 'visual', 'electrical', 'unknown', 'rejected')
 STATE_LABELS = {
     'electrical': 'verified (electrical)',
@@ -41,7 +41,7 @@ MAX_PROJECT_BYTES = 64 * 1024 * 1024
 MAX_AUDIT = 20000
 EXPORT_FILES = ('verified-netlist.json', 'connectivity-report.json', 'components.csv', 'connections.csv',
                 'measurements.csv', 'schematic.svg', 'verified.net', 'project-snapshot.json',
-                'schematic.kicad_sch', 'boardview.brd', 'erc-report.json')
+                'schematic.kicad_sch', 'boardview.brd', 'erc-report.json', 'analysis.json', 'report.html')
 
 
 def now():
@@ -56,7 +56,7 @@ def new_project(name='Untitled'):
     return {'version': SCHEMA_VERSION, 'name': str(name), 'images': {}, 'image_meta': {}, 'parts': {},
             'connections': [], 'measurements': [], 'notes': '', 'ai_reviews': [], 'audit': [],
             'landmarks': [], 'calibration': {}, 'registration': None,
-            'view': {s: {'rotation': 0, 'mirror': False} for s in SIDES}, 'proposals': []}
+            'view': {s: {'rotation': 0, 'mirror': False} for s in SIDES}, 'proposals': [], 'diagnosis': []}
 
 
 def finite(x):
@@ -175,8 +175,13 @@ def delete_part(p, ref):
     touches = lambda e: any(e[k].split(':', 1)[0] == ref for k in ('a', 'b'))
     removed = [e for e in p['connections'] if touches(e)]
     p['connections'] = [e for e in p['connections'] if not touches(e)]
+    gone = {m['id'] for m in p['measurements'] if touches(m)}
     p['measurements'] = [m for m in p['measurements'] if not touches(m)]
-    log(p, 'delete_part', f'{ref}; removed {len(removed)} connection records')
+    for d in p.get('diagnosis', []):
+        if gone & set(d['observations']):
+            d['observations'] = [x for x in d['observations'] if x not in gone]
+            d['history'].append({'time': now(), 'note': f'readings removed with component {ref}'})
+    log(p, 'delete_part', f'{ref}; removed {len(removed)} connection records and {len(gone)} readings')
 
 
 def _rewrite_ref(rec, old, new):
@@ -684,6 +689,10 @@ def migrate(data):
         data.setdefault('proposals', [])
         data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 5 -> 6'})
         data['version'] = v = 6
+    if v == 6:
+        data.setdefault('diagnosis', [])
+        data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 6 -> 7'})
+        data['version'] = v = 7
     if v != SCHEMA_VERSION:
         raise ValueError(f'Unsupported project version: {v!r}')
     return data
@@ -745,6 +754,9 @@ def validate(p):
         if pr['kind'] == 'connection' and pr['data'].get('state') not in AI_STATES:
             raise ValueError('AI connection proposal with a verified or invalid state')
         pids.add(pr['id']); q['proposals'].append(json.loads(json.dumps(pr)))
+    for d in p.get('diagnosis', []):
+        _check_diagnosis(d, {m['id'] for m in q['measurements']})
+        q['diagnosis'].append(json.loads(json.dumps(d)))
     lids = set()
     for lm in p.get('landmarks', []):
         if lm['id'] in lids or not str(lm['label']).strip():
@@ -816,6 +828,56 @@ def decide_proposal(p, pid, accept, note=''):
     pr['status'] = 'accepted' if accept else 'rejected'
     pr['decided'] = now(); pr['note'] = str(note)
     log(p, 'proposal_' + pr['status'], f"{pid} {pr['kind']} {json.dumps(d, ensure_ascii=False)[:200]} from {who}" + (f': {note}' if note else ''))
+
+
+# --- diagnosis log (schema 7) ---------------------------------------------
+# Protocol step 8: keep symptom, observed readings, alternative causes and the
+# next SAFE check apart; hazardous equipment needs an explicit acknowledgement
+# that qualified procedures apply. Studio never suggests voltages, injection,
+# rework settings or substitutions.
+
+HAZARDS = ('low-voltage', 'mains', 'high-voltage', 'battery-pack', 'unknown')
+SAFETY_GATE = ('This equipment class can cause injury, fire or death. Work only under qualified procedures '
+               '(isolation, discharge, PPE, current-limited supply where appropriate). Studio does not provide live-probing instructions.')
+DIAG_STATUS = ('open', 'resolved', 'abandoned')
+
+
+def _check_diagnosis(d, meas_ids):
+    if not str(d.get('symptom', '')).strip() or d.get('hazard') not in HAZARDS or d.get('status') not in DIAG_STATUS:
+        raise ValueError('Diagnosis entry needs a symptom, a hazard class and a valid status')
+    if d['hazard'] != 'low-voltage' and not d.get('safety_ack'):
+        raise ValueError('Hazardous equipment: acknowledge that qualified procedures apply')
+    if set(d.get('observations', [])) - meas_ids:
+        raise ValueError('Diagnosis refers to unknown measurements')
+
+
+def add_diagnosis(p, symptom, hazard, observations=(), hypotheses=(), next_check='', safety_ack=False):
+    d = {'id': new_id(), 'time': now(), 'symptom': str(symptom).strip(), 'hazard': hazard, 'safety_ack': bool(safety_ack),
+         'observations': list(observations), 'hypotheses': [str(h).strip() for h in hypotheses if str(h).strip()],
+         'next_check': str(next_check).strip(), 'status': 'open', 'outcome': '', 'history': []}
+    _check_diagnosis(d, {m['id'] for m in p['measurements']})
+    p.setdefault('diagnosis', []).append(d)
+    log(p, 'add_diagnosis', f"{d['id']} [{hazard}] {d['symptom'][:120]}")
+    return d['id']
+
+
+def update_diagnosis(p, did, status=None, outcome=None, next_check=None, observations=None):
+    d = next((x for x in p.get('diagnosis', []) if x['id'] == did), None)
+    if d is None:
+        raise ValueError('Unknown diagnosis entry')
+    before = {k: d[k] for k in ('status', 'outcome', 'next_check', 'observations')}
+    if status is not None: d['status'] = status
+    if outcome is not None: d['outcome'] = str(outcome).strip()
+    if next_check is not None: d['next_check'] = str(next_check).strip()
+    if observations is not None: d['observations'] = list(observations)
+    try:
+        _check_diagnosis(d, {m['id'] for m in p['measurements']})
+        if d['status'] == 'resolved' and not d['outcome']:
+            raise ValueError('Record the verified outcome (before/after readings, functional test) to resolve')
+    except ValueError:
+        d.update(before); raise
+    d['history'].append({'time': now(), 'from': before, 'status': d['status']})
+    log(p, 'update_diagnosis', f"{did} {d['status']}: {d['outcome'][:120]}")
 
 
 # --- persistence ----------------------------------------------------------
@@ -917,6 +979,9 @@ def export(p, folder, overwrite=False):
     out['schematic.kicad_sch'] = kicad_sch.schematic(p, project_name='schematic')[0]
     out['boardview.brd'] = boardview.export_brd(p)[0]
     out['erc-report.json'] = json.dumps(erc(p), indent=2, ensure_ascii=False)
+    from . import report
+    out['report.html'], an = report.build(p)
+    out['analysis.json'] = json.dumps(an, indent=2, ensure_ascii=False)
     for name in EXPORT_FILES:
         _atomic_write(folder / name, out[name])
     return nets

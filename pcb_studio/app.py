@@ -5,7 +5,7 @@ from pathlib import Path
 import uuid, threading, json
 from PIL import Image, ImageTk, ImageOps
 from . import core, ai, geometry, knowledge, netlist, instruments, kicad_sch, boardview, cloud, __version__
-from . import proposals as aiprop
+from . import proposals as aiprop, analysis, report
 from .history import History
 from .setup import show_setup
 
@@ -128,10 +128,10 @@ class Studio(tk.Tk):
         self.canvas.bind('<Motion>', self.motion)
 
         nb = ttk.Notebook(right); nb.pack(fill='both', expand=True)
-        tabs = {name: ttk.Frame(nb, padding=6) for name in ('Nets', 'Verify', 'Measurements', 'Alignment', 'Library', 'AI assistant')}
+        tabs = {name: ttk.Frame(nb, padding=6) for name in ('Nets', 'Verify', 'Measurements', 'Alignment', 'Library', 'AI assistant', 'Analysis')}
         for name, fr in tabs.items():
             nb.add(fr, text=name)
-        self._nets_tab(tabs['Nets']); self._verify_tab(tabs['Verify']); self._meas_tab(tabs['Measurements']); self._align_tab(tabs['Alignment']); self._library_tab(tabs['Library']); self._ai_tab(tabs['AI assistant'])
+        self._nets_tab(tabs['Nets']); self._verify_tab(tabs['Verify']); self._meas_tab(tabs['Measurements']); self._align_tab(tabs['Alignment']); self._library_tab(tabs['Library']); self._ai_tab(tabs['AI assistant']); self._analysis_tab(tabs['Analysis'])
 
     def _nets_tab(self, nt):
         self.net_tree = ttk.Treeview(nt, columns=('state',), show='tree headings', height=12)
@@ -237,6 +237,21 @@ class Studio(tk.Tk):
         ttk.Button(row, text='Reject…', command=lambda: self.decide_ai(False)).pack(side='left', fill='x', expand=True)
         self.ai_text = tk.Text(at, height=8, wrap='word'); self.ai_text.pack(fill='both', expand=True)
         ttk.Label(at, text='AI output is never verified. Accepted proposals become visual/inferred/unknown candidates (source "ai").', wraplength=300, foreground='#55756a').pack(pady=3)
+
+    def _analysis_tab(self, t):
+        row = ttk.Frame(t); row.pack(fill='x')
+        ttk.Button(row, text='Analyse verified circuit', command=self.run_analysis).pack(side='left', fill='x', expand=True)
+        ttk.Button(row, text='Save report…', command=self.save_report).pack(side='left', fill='x', expand=True)
+        self.an_text = tk.Text(t, height=14, wrap='word'); self.an_text.pack(fill='both', expand=True, pady=3)
+        ttk.Label(t, text='Diagnosis log').pack(anchor='w')
+        self.diag_tree = ttk.Treeview(t, columns=('hazard', 'status'), show='tree headings', height=5, selectmode='browse')
+        self.diag_tree.heading('#0', text='Symptom'); self.diag_tree.heading('hazard', text='Hazard'); self.diag_tree.heading('status', text='Status')
+        self.diag_tree.column('#0', width=170); self.diag_tree.column('hazard', width=80); self.diag_tree.column('status', width=70); self.diag_tree.pack(fill='x')
+        self.diag_tree.bind('<<TreeviewSelect>>', lambda e: self.show_diagnosis())
+        row = ttk.Frame(t); row.pack(fill='x')
+        ttk.Button(row, text='New entry…', command=self.diagnosis_dialog).pack(side='left', fill='x', expand=True)
+        ttk.Button(row, text='Record outcome…', command=self.diagnosis_outcome).pack(side='left', fill='x', expand=True)
+        ttk.Label(t, text='Analysis uses verified links only; blocks are hypotheses with the checks that would confirm them.', wraplength=300, foreground='#55756a').pack(pady=3)
 
     # --- helpers ---------------------------------------------------------
     def error(self, e): messagebox.showerror('PCB Studio', str(e), parent=self)
@@ -574,7 +589,7 @@ class Studio(tk.Tk):
             self.lm_tree.insert('', 'end', iid=lm['id'], text=lm['label'], values=('✓' if lm['front'] else '—', '✓' if lm['back'] else '—', f'{res:.1f} px' if res is not None else ''))
         if lsel and self.lm_tree.exists(lsel[0]): self.lm_tree.selection_set(lsel[0])
         self.reg_text.set(self.registration_summary())
-        self.update_library_panel(); self.refresh_queue(); self.refresh_ai_proposals()
+        self.update_library_panel(); self.refresh_queue(); self.refresh_ai_proposals(); self.refresh_diagnosis()
         self.redraw()
         self.status.set(f'{len(self.p["parts"])} components • {len(self.p["connections"])} connection records • {len(self.p["measurements"])} readings'
                         + (' • unsaved' if self.dirty else '') + (f' • undo: {self.history.undo_stack[-1][0]}' if self.history.can_undo() else ''))
@@ -846,7 +861,7 @@ class Studio(tk.Tk):
             except FileExistsError as fe:
                 if not messagebox.askyesno('Overwrite export', str(fe) + '\n\nOverwrite these files?', parent=self): return
                 ns = core.export(self.p, f, overwrite=True)
-            messagebox.showinfo('Export complete', f'{len(ns)} verified nets exported: KiCad schematic (.kicad_sch), KiCad netlist, boardview (.brd), ERC report, connectivity report, SVG, CSV and JSON.', parent=self)
+            messagebox.showinfo('Export complete', f'{len(ns)} verified nets exported: KiCad schematic (.kicad_sch), KiCad netlist, boardview (.brd), ERC report, engineering report (report.html), analysis, connectivity report, SVG, CSV and JSON.', parent=self)
         except Exception as e:
             self.error(e)
 
@@ -1277,6 +1292,79 @@ class Studio(tk.Tk):
         ttk.Button(row, text='Save', command=save).pack(side='left', padx=4); ttk.Button(row, text='Cancel', command=w.destroy).pack(side='left')
         load()
         return {'save': save, 'fields': fields, 'cap': cap, 'prov': prov}
+
+    # --- analysis, diagnosis and reports ---------------------------------------
+    def run_analysis(self):
+        a = analysis.analyse(self.p)
+        self.an_text.delete('1.0', 'end'); self.an_text.insert('1.0', analysis.summary_text(a))
+        return a
+
+    def save_report(self):
+        f = filedialog.asksaveasfilename(title='Save engineering report', defaultextension='.html',
+                                         filetypes=[('HTML (print to PDF from a browser)', '*.html'), ('Markdown', '*.md')])
+        if not f: return
+        try:
+            text, _ = report.build(self.p, 'md' if f.lower().endswith('.md') else 'html')
+            core._atomic_write(Path(f), text)
+        except Exception as e:
+            return self.error(e)
+        core.log(self.p, 'report', Path(f).name); self.dirty = True
+        self.status.set(f'Report saved: {f}')
+
+    def refresh_diagnosis(self):
+        if not hasattr(self, 'diag_tree'): return
+        self.diag_tree.delete(*self.diag_tree.get_children())
+        for d in self.p.get('diagnosis', []):
+            self.diag_tree.insert('', 'end', iid=d['id'], text=d['symptom'][:60], values=(d['hazard'], d['status']))
+
+    def show_diagnosis(self):
+        s = self.diag_tree.selection()
+        if not s: return
+        d = next(x for x in self.p['diagnosis'] if x['id'] == s[0])
+        meas = {m['id']: m for m in self.p['measurements']}
+        obs = [f"{meas[i]['a']}–{meas[i]['b']} {meas[i]['mode']} {meas[i]['value']} {meas[i]['unit']} ({meas[i]['power_state']})" for i in d['observations'] if i in meas]
+        txt = (f"Symptom: {d['symptom']}\nHazard: {d['hazard']}" + (f"\n{core.SAFETY_GATE}" if d['hazard'] != 'low-voltage' else '')
+               + '\nObserved readings:\n  ' + ('\n  '.join(obs) or 'none linked') + '\nAlternative causes:\n  ' + ('\n  '.join(d['hypotheses']) or 'none recorded')
+               + f"\nNext safe check: {d['next_check'] or '—'}\nStatus: {d['status']}\nVerified outcome: {d['outcome'] or '—'}")
+        self.an_text.delete('1.0', 'end'); self.an_text.insert('1.0', txt)
+
+    def diagnosis_dialog(self):
+        w = tk.Toplevel(self); w.title('New diagnosis entry'); w.transient(self); self._last_dialog = w
+        f = ttk.Frame(w, padding=8); f.pack(fill='both', expand=True)
+        sym = tk.StringVar(); haz = tk.StringVar(value='low-voltage'); nxt = tk.StringVar(); ack = tk.BooleanVar(value=False)
+        ttk.Label(f, text='Symptom (what is observed, not the presumed cause)').pack(anchor='w'); ttk.Entry(f, textvariable=sym, width=70).pack(fill='x')
+        ttk.Label(f, text='Equipment hazard class').pack(anchor='w'); ttk.Combobox(f, textvariable=haz, values=core.HAZARDS, state='readonly').pack(anchor='w')
+        gate = ttk.Label(f, text='', wraplength=520, foreground='#a33'); gate.pack(anchor='w')
+        ackb = ttk.Checkbutton(f, text='I will work only under qualified procedures for this hazard', variable=ack)
+        def hz(*_):
+            hazardous = haz.get() != 'low-voltage'
+            gate.configure(text=core.SAFETY_GATE if hazardous else '')
+            (ackb.pack(anchor='w') if hazardous else ackb.pack_forget())
+        haz.trace_add('write', hz)
+        ttk.Label(f, text='Linked readings (select any that were observed)').pack(anchor='w')
+        lb = tk.Listbox(f, selectmode='multiple', height=5, exportselection=False); lb.pack(fill='x')
+        mids = [m['id'] for m in self.p['measurements']]
+        for m in self.p['measurements']: lb.insert('end', f"{m['a']}–{m['b']} {m['mode']} {m['value']} {m['unit']} ({m['power_state']})")
+        ttk.Label(f, text='Alternative causes (one per line; hypotheses, not conclusions)').pack(anchor='w')
+        hyp = tk.Text(f, height=4, width=70); hyp.pack(fill='x')
+        ttk.Label(f, text='Next SAFE check (prefer unpowered measurements)').pack(anchor='w'); ttk.Entry(f, textvariable=nxt, width=70).pack(fill='x')
+        def ok():
+            if self.mutate('add diagnosis', core.add_diagnosis, sym.get(), haz.get(), [mids[i] for i in lb.curselection()],
+                           hyp.get('1.0', 'end').splitlines(), nxt.get(), ack.get()) is None:
+                return  # refused (error shown); keep the dialog open
+            w.destroy()
+        ttk.Button(f, text='Add entry', command=ok).pack(anchor='e', pady=4)
+        return {'symptom': sym, 'hazard': haz, 'ack': ack, 'ok': ok, 'next': nxt}
+
+    def diagnosis_outcome(self):
+        s = self.diag_tree.selection()
+        if not s: return self.error('Select a diagnosis entry first')
+        out = self.askstr('Verified outcome', 'Outcome with before/after readings and the functional test (leave empty to keep it open):', '')
+        if out is None: return
+        if out.strip(): self.mutate('resolve diagnosis', core.update_diagnosis, s[0], 'resolved', out)
+        else:
+            nxt = self.askstr('Next safe check', 'Next safe check:', '')
+            if nxt is not None: self.mutate('update diagnosis', core.update_diagnosis, s[0], None, None, nxt)
 
     def handover(self):
         f = filedialog.askdirectory(title='Export context for external agent')
