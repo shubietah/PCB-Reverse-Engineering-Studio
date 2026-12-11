@@ -4,7 +4,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 import uuid, threading, json
 from PIL import Image, ImageTk, ImageOps
-from . import core, ai, geometry, knowledge, __version__
+from . import core, ai, geometry, knowledge, netlist, instruments, __version__
 from .history import History
 from .setup import show_setup
 
@@ -127,17 +127,18 @@ class Studio(tk.Tk):
         self.canvas.bind('<Motion>', self.motion)
 
         nb = ttk.Notebook(right); nb.pack(fill='both', expand=True)
-        tabs = {name: ttk.Frame(nb, padding=6) for name in ('Nets', 'Measurements', 'Alignment', 'Library', 'AI assistant')}
+        tabs = {name: ttk.Frame(nb, padding=6) for name in ('Nets', 'Verify', 'Measurements', 'Alignment', 'Library', 'AI assistant')}
         for name, fr in tabs.items():
             nb.add(fr, text=name)
-        self._nets_tab(tabs['Nets']); self._meas_tab(tabs['Measurements']); self._align_tab(tabs['Alignment']); self._library_tab(tabs['Library']); self._ai_tab(tabs['AI assistant'])
+        self._nets_tab(tabs['Nets']); self._verify_tab(tabs['Verify']); self._meas_tab(tabs['Measurements']); self._align_tab(tabs['Alignment']); self._library_tab(tabs['Library']); self._ai_tab(tabs['AI assistant'])
 
     def _nets_tab(self, nt):
         self.net_tree = ttk.Treeview(nt, columns=('state',), show='tree headings', height=12)
         self.net_tree.heading('#0', text='Connection'); self.net_tree.heading('state', text='Evidence')
         self.net_tree.column('#0', width=160); self.net_tree.column('state', width=150); self.net_tree.pack(fill='both', expand=True)
         for t, f in [('Add connection', self.connection), ('Change evidence state…', self.change_state), ('Delete selected connection', self.delete_connection),
-                     ('View verified nets', self.show_nets), ('Connectivity report', self.show_report)]:
+                     ('View verified nets', self.show_nets), ('Connectivity report', self.show_report),
+                     ('Find visible copper links (this side)…', self.copper_links), ('Compare with CAD netlist…', self.compare_cad)]:
             ttk.Button(nt, text=t, command=f).pack(fill='x', pady=2)
         ttk.Label(nt, text='Only verified (electrical) links merge nets.\nVisual, inferred and unknown records stay separate; AI links remain candidates.', wraplength=290).pack(pady=4)
 
@@ -146,7 +147,18 @@ class Studio(tk.Tk):
         self.meas.heading('#0', text='Test'); self.meas.heading('value', text='Reading'); self.meas.column('#0', width=180); self.meas.column('value', width=100)
         self.meas.pack(fill='both', expand=True)
         ttk.Button(mt, text='Add measurement', command=self.measure).pack(fill='x', pady=3); ttk.Button(mt, text='View conditions', command=self.show_measure).pack(fill='x')
+        ttk.Button(mt, text='Import instrument CSV…', command=self.import_instrument).pack(fill='x', pady=3)
+        ttk.Label(mt, text='Resistance, continuity, diode and capacitance readings are accepted only with the board unpowered and discharged.', wraplength=290, foreground='#55756a').pack(anchor='w')
 
+    def _verify_tab(self, vt):
+        ttk.Label(vt, text='Verification queue (most actionable first)', font=('TkDefaultFont', 10, 'bold')).pack(anchor='w')
+        self.queue = ttk.Treeview(vt, columns=('kind',), show='tree headings', height=10, selectmode='browse')
+        self.queue.heading('#0', text='Item'); self.queue.heading('kind', text='Kind'); self.queue.column('#0', width=250); self.queue.column('kind', width=80)
+        self.queue.pack(fill='both', expand=True); self.queue.bind('<<TreeviewSelect>>', lambda e: self.show_queue_item())
+        self.queue_text = tk.Text(vt, height=8, wrap='word'); self.queue_text.pack(fill='x', pady=4)
+        for t, f in [('Record measurement for this item…', self.queue_measure), ('Change evidence state…', self.queue_change_state)]:
+            ttk.Button(vt, text=t, command=f).pack(fill='x', pady=2)
+        self.queue_items = []
     def _align_tab(self, at):
         ttk.Label(at, text='Front/back landmarks', font=('TkDefaultFont', 10, 'bold')).pack(anchor='w')
         self.lm_tree = ttk.Treeview(at, columns=('front', 'back', 'res'), show='tree headings', height=8, selectmode='browse')
@@ -530,7 +542,7 @@ class Studio(tk.Tk):
             self.lm_tree.insert('', 'end', iid=lm['id'], text=lm['label'], values=('✓' if lm['front'] else '—', '✓' if lm['back'] else '—', f'{res:.1f} px' if res is not None else ''))
         if lsel and self.lm_tree.exists(lsel[0]): self.lm_tree.selection_set(lsel[0])
         self.reg_text.set(self.registration_summary())
-        self.update_library_panel()
+        self.update_library_panel(); self.refresh_queue()
         self.redraw()
         self.status.set(f'{len(self.p["parts"])} components • {len(self.p["connections"])} connection records • {len(self.p["measurements"])} readings'
                         + (' • unsaved' if self.dirty else '') + (f' • undo: {self.history.undo_stack[-1][0]}' if self.history.can_undo() else ''))
@@ -591,11 +603,12 @@ class Studio(tk.Tk):
             messagebox.showinfo('Registration', self.registration_summary(), parent=self)
 
     # --- connections & measurements -------------------------------------
-    def endpoint_dialog(self, title, fields, callback):
+    def endpoint_dialog(self, title, fields, callback, a=None, b=None):
         ends = core.endpoints(self.p)
         if len(ends) < 2: return self.error('Add at least two pins first')
         w = tk.Toplevel(self); w.title(title); w.transient(self); w.grab_set(); fr = ttk.Frame(w, padding=14); fr.pack(fill='both', expand=True); vars_ = []
-        for i, (label, choices, default) in enumerate([('Endpoint A', ends, ends[0]), ('Endpoint B', ends, ends[1])] + fields):
+        self._last_dialog = w
+        for i, (label, choices, default) in enumerate([('Endpoint A', ends, a or ends[0]), ('Endpoint B', ends, b or ends[1])] + fields):
             ttk.Label(fr, text=label).grid(row=i, column=0, sticky='w', pady=4); v = tk.StringVar(value=default); vars_.append(v)
             (ttk.Combobox(fr, textvariable=v, values=choices, state='readonly', width=40) if choices else ttk.Entry(fr, textvariable=v, width=42)).grid(row=i, column=1, padx=5, pady=4)
 
@@ -612,8 +625,8 @@ class Studio(tk.Tk):
         if s and messagebox.askyesno('Delete connection', 'Delete this connection record? The audit trail keeps a note of the deletion.', parent=self):
             self.mutate('delete connection', core.delete_connection, s[0])
 
-    def change_state(self):
-        s = self.net_tree.selection()
+    def change_state(self, cid=None):
+        s = [cid] if cid else self.net_tree.selection()
         if not s: return self.error('Select a connection record first')
         e = core.find_connection(self.p, s[0]); w = tk.Toplevel(self); w.title('Change evidence state'); w.transient(self); w.grab_set()
         fr = ttk.Frame(w, padding=14); fr.pack(fill='both', expand=True)
@@ -623,11 +636,17 @@ class Studio(tk.Tk):
         ttk.Label(fr, text='Evidence for change').grid(row=2, column=0, sticky='w', pady=5); ttk.Entry(fr, textvariable=ev, width=42).grid(row=2, column=1, pady=5)
         ttk.Label(fr, text='Verified (electrical) requires direct equivalence confirmed by measurement AND inspection/documentation.\nA continuity beep alone is not sufficient.',
                   wraplength=460, foreground='#8a4b00').grid(row=3, column=0, columnspan=2, pady=5)
+        ms = [m for m in self.p['measurements'] if {m['a'], m['b']} == {e['a'], e['b']}]
+        ttk.Label(fr, text='Supporting readings').grid(row=4, column=0, sticky='nw', pady=5)
+        lb = tk.Listbox(fr, selectmode='multiple', height=min(5, max(1, len(ms))), width=52, exportselection=False); lb.grid(row=4, column=1, pady=5)
+        for m in ms: lb.insert('end', f"{m['mode']} {m['value']} {m['unit']} [{m['power_state']}] {m['conditions'][:30]}")
+        if not ms: lb.insert('end', '(no readings between these endpoints yet)'); lb.configure(state='disabled')
 
         def commit():
             if st.get() == 'electrical' and e['state'] != 'electrical' and not messagebox.askyesno('Confirm verification', 'Mark this link as verified electrical connectivity?', parent=w): return
-            if self.mutate('change evidence state', core.set_connection_state, e['id'], st.get(), ev.get()): w.destroy()
-        ttk.Button(fr, text='Apply', command=commit).grid(row=4, column=1, sticky='e', pady=8)
+            ids = [ms[i]['id'] for i in lb.curselection()] if ms else []
+            if self.mutate('change evidence state', core.set_connection_state, e['id'], st.get(), ev.get(), ids): w.destroy()
+        ttk.Button(fr, text='Apply', command=commit).grid(row=5, column=1, sticky='e', pady=8)
 
     def show_report(self):
         try: r = core.connectivity_report(self.p)
@@ -635,9 +654,114 @@ class Studio(tk.Tk):
         lines = [f"Verified nets: {len(r['verified_nets'])}"] + [f"{core.STATE_LABELS[k]}: {len(v)}" for k, v in r['candidates_and_unknowns'].items()] + [f"Unresolved endpoints: {len(r['unresolved_endpoints'])}"]
         messagebox.showinfo('Connectivity report', '\n'.join(lines), parent=self)
 
-    def measure(self):
-        self.endpoint_dialog('Record measurement', [('Mode', list(core.MEASUREMENT_MODES), 'resistance'), ('Numeric value', None, ''), ('Unit', None, 'ohm'),
-                                                    ('Power state / instrument / polarity', None, 'Unpowered; meter: ')], lambda p, *a: core.add_measurement(p, *a))
+    def measure(self, a=None, b=None, mode='resistance', value='', unit='ohm', source='manual', raw=None):
+        self.endpoint_dialog('Record measurement', [('Mode', list(core.MEASUREMENT_MODES), mode), ('Numeric value', None, str(value)), ('Unit', None, unit),
+                                                    ('Power state', list(core.POWER_STATES), 'unpowered'), ('Instrument (make/model)', None, ''),
+                                                    ('Conditions (discharged?, probe points, polarity, range)', None, 'Discharged; red on A, black on B')],
+                             lambda p, a_, b_, mo, v, u, ps, ins, cond: core.add_measurement(p, a_, b_, mo, v, u, cond, ps, ins, source, raw), a, b)
+
+    # --- verification queue ---------------------------------------------------
+    def refresh_queue(self):
+        if not hasattr(self, 'queue'): return
+        sel = self.queue.selection(); self.queue.delete(*self.queue.get_children())
+        self.queue_items = core.verification_queue(self.p)
+        for i, it in enumerate(self.queue_items):
+            self.queue.insert('', 'end', iid=str(i), text=it['title'], values=(it['kind'],))
+        if sel and self.queue.exists(sel[0]): self.queue.selection_set(sel[0])
+
+    def queue_item(self):
+        s = self.queue.selection(); return self.queue_items[int(s[0])] if s else None
+
+    def show_queue_item(self):
+        it = self.queue_item(); self.queue_text.delete('1.0', 'end')
+        if it:
+            self.queue_text.insert('1.0', it['title'] + '\n\nNext safe check: ' + it['check'] + ('\n\nReadings: ' + '; '.join(it['readings']) if it.get('readings') else '') + (('\n\n' + it['detail']) if it.get('detail') else ''))
+
+    def queue_measure(self):
+        it = self.queue_item()
+        if not it or 'a' not in it: return self.error('Select a connection or pin item')
+        self.measure(it['a'], it.get('b'))
+
+    def queue_change_state(self):
+        it = self.queue_item()
+        if not it or it['kind'] != 'connection': return self.error('Select a connection item')
+        self.change_state(it['id'])
+
+    # --- copper candidates, CAD comparison, instrument import ------------------
+    def copper_links(self):
+        p = self.image_path(); side = self.side.get()
+        if not p: return self.error('Import photo first')
+        try:
+            from . import copper
+            import numpy as np
+            with Image.open(p) as im:
+                arr = np.array(im.convert('RGB')); w, h = im.size
+            pins, boxes, no_outline = {}, [], set()
+            for r, c in self.p['parts'].items():
+                if c['side'] != side: continue
+                if c.get('bbox'): boxes.append([c['bbox'][0] * w, c['bbox'][1] * h, c['bbox'][2] * w, c['bbox'][3] * h])
+                else: no_outline.add(r)
+                for pin, pos in c['pins'].items():
+                    if pos: pins[f'{r}:{pin}'] = (pos[0] * w, pos[1] * h)
+            if len(pins) < 2: return self.error('Locate at least two pins on this side first')
+            mm = core.mm_per_px(self.p, side)
+            res = copper.visual_links(arr, pins, (0.6 / mm) if mm else max(4, 0.004 * max(w, h)), boxes)
+        except Exception as e:
+            return self.error(e)
+        known = {frozenset((e['a'], e['b'])) for e in self.p['connections']}
+        links = [l for l in res['links'] if frozenset((l['a'], l['b'])) not in known
+                 and not (l['a'].split(':')[0] == l['b'].split(':')[0] and l['a'].split(':')[0] in no_outline)]
+        if not links:
+            return messagebox.showinfo('Visible copper', 'No new pad-to-pad copper paths found on this side.' + ('\nParts without outlines were not separated from their own pins: ' + ', '.join(sorted(no_outline)) if no_outline else ''), parent=self)
+        msg = '\n'.join(f"{l['a']} ↔ {l['b']} (copper region {l['region_px']} px)" for l in links[:40])
+        if messagebox.askyesno('Visible copper candidates', f'{len(links)} pad-to-pad paths found by {res["algorithm"]}:\n\n{msg}\n\nAdd them as VISUAL candidates (not verified)?', parent=self):
+            sha = (self.p['image_meta'].get(side) or {}).get('sha256', '')[:12]
+
+            def add(pr):
+                for l in links:
+                    core.add_connection(pr, l['a'], l['b'], 'visual', f"{res['algorithm']}: continuous surface copper on {side} photo (sha256 {sha}…, region {l['region_px']} px)", 'vision')
+            self.mutate('visible copper candidates', add)
+
+    def compare_cad(self):
+        f = filedialog.askopenfilename(title='Independent CAD netlist (KiCad .net, s-expression or XML)', filetypes=[('KiCad netlist', '*.net *.xml'), ('All files', '*')])
+        if not f: return
+        try:
+            cad = netlist.parse(Path(f).read_text(encoding='utf-8', errors='replace'))
+            r = netlist.compare(core.graph(self.p), cad, core.endpoints(self.p))
+        except Exception as e:
+            return self.error(e)
+        pct = lambda v: 'n/a' if v is None else f'{100 * v:.1f}%'
+        lines = [f'CAD nets: {len(cad)}; scored endpoints: {r["scored_endpoints"]}', f'Pairwise precision of verified nets: {pct(r["precision"])}  ({r["true_pairs"]}/{r["pairs_project"]})',
+                 f'Pairwise recall: {pct(r["recall"])}  ({r["true_pairs"]}/{r["pairs_cad"]})', f'FALSE JOINS (verified nets merging separate CAD nets): {len(r["false_joins"])}',
+                 f'Split CAD nets (not yet fully verified): {len(r["splits"])}', f'Pins missing in CAD: {len(r["missing_in_cad"])}; CAD pins not annotated: {len(r["missing_in_project"])}']
+        for fj in r['false_joins'][:10]: lines.append('  ✗ ' + fj['project_net'] + ': ' + json.dumps(fj['cad_nets']))
+        core.log(self.p, 'compare_cad', f'{Path(f).name} sha256={core.sha256_file(f)[:12]} precision={r["precision"]} recall={r["recall"]} false_joins={len(r["false_joins"])}'); self.dirty = True
+        w = tk.Toplevel(self); w.title('CAD comparison'); txt = tk.Text(w, width=100, height=24, wrap='word'); txt.pack(fill='both', expand=True, padx=8, pady=8)
+        txt.insert('1.0', '\n'.join(lines)); txt.configure(state='disabled')
+
+        def save():
+            out = filedialog.asksaveasfilename(defaultextension='.json', filetypes=[('JSON', '*.json')], parent=w)
+            if out: Path(out).write_text(json.dumps(r, indent=2), encoding='utf-8')
+        ttk.Button(w, text='Save full report (JSON)…', command=save).pack(anchor='e', padx=8, pady=(0, 8))
+
+    def import_instrument(self):
+        f = filedialog.askopenfilename(title='Instrument export (CSV/TSV)', filetypes=[('CSV/TSV', '*.csv *.tsv *.txt'), ('All files', '*')])
+        if not f: return
+        try: res = instruments.parse_csv(Path(f).read_bytes())
+        except Exception as e: return self.error(e)
+        if not res['rows']: return self.error(f'No numeric readings found ({res["skipped"]} rows skipped)')
+        w = tk.Toplevel(self); w.title(f'Assign readings from {Path(f).name}'); w.transient(self)
+        ttk.Label(w, text=f'{len(res["rows"])} readings, {res["skipped"]} skipped (overload/non-numeric). Select a reading, then record it with its endpoints.', padding=8).pack(anchor='w')
+        lb = tk.Listbox(w, width=80, height=14, exportselection=False); lb.pack(fill='both', expand=True, padx=8)
+        for r in res['rows']: lb.insert('end', f"#{r['index']}  {r['value']} {r['unit']}  ({r['mode']})  {r['time']}")
+
+        def record():
+            sel = lb.curselection()
+            if not sel: return
+            r = res['rows'][sel[0]]
+            self.measure(mode=r['mode'] if r['mode'] in core.MEASUREMENT_MODES else 'other', value=r['value'], unit=r['unit'], source='import',
+                         raw={'file': Path(f).name, 'sha256': res['sha256'], 'row': r['index'], 'text': r['raw'], 'time': r['time']})
+        ttk.Button(w, text='Record selected reading…', command=record).pack(anchor='e', padx=8, pady=8)
 
     def show_measure(self):
         s = self.meas.selection()

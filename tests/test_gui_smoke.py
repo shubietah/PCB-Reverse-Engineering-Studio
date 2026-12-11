@@ -86,6 +86,54 @@ class GuiSmoke(unittest.TestCase):
         self.assertIsNotNone(s.p['parts']['Q9']['bbox'])
         self.assertIn('classical-baseline', s.p['audit'][-1]['detail'])
 
+    def test_verify_queue_and_cad_compare(self):
+        s = self.s
+        self.assertEqual(len(s.queue.get_children()), 3)
+        s.queue.selection_set('0'); s.show_queue_item()
+        self.assertIn('unpowered', s.queue_text.get('1.0', 'end'))
+        s.queue_measure(); s.update()
+        self.assertTrue(s._last_dialog.winfo_exists()); s._last_dialog.destroy()
+        from tkinter import filedialog
+        orig = filedialog.askopenfilename
+        filedialog.askopenfilename = lambda **k: str(self.folder / 'demo-cad.net')
+        try:
+            s.compare_cad(); s.update()
+        finally:
+            filedialog.askopenfilename = orig
+        self.assertEqual(s.p['audit'][-1]['action'], 'compare_cad')
+        self.assertIn('false_joins=0', s.p['audit'][-1]['detail'])
+
+    @unittest.skipUnless(__import__('importlib').util.find_spec('cv2'), 'OpenCV not installed')
+    def test_visible_copper_candidates_from_routed_board(self):
+        from pcb_studio import core, synthetic
+        im, t = synthetic.routed_board(2003)
+        d = Path(self.tmp.name) / 'routed'; d.mkdir(); im.save(d / 'front.png')
+        p = core.new_project('routed'); core.record_image(p, 'front', d, 'front.png', *im.size, 'front.png')
+        w, h = im.size
+        refs = sorted({k.split(':')[0] for k in t['pins']}, key=lambda r: int(r[1:]))
+        for ref in refs:
+            body = t['bodies'][int(ref[1:]) - 1]
+            pins = sorted([k for k in t['pins'] if k.split(':')[0] == ref], key=lambda k: int(k.split(':')[1]))
+            core.add_part(p, ref, 'ic', '', 'front', (body[0] + body[2]) / 2 / w, (body[1] + body[3]) / 2 / h, [k.split(':')[1] for k in pins])
+            core.set_bbox(p, ref, [body[0] / w, body[1] / h, body[2] / w, body[3] / h])
+            for k in pins:
+                core.set_pin_position(p, ref, k.split(':')[1], [t['pins'][k][0] / w, t['pins'][k][1] / h])
+        core.save(p, d)
+        s = self.s; s.dirty = False; s.open(str(d)); s.update()
+        from tkinter import messagebox
+        orig = messagebox.askyesno, messagebox.showinfo
+        messagebox.askyesno = lambda *a, **k: True; messagebox.showinfo = lambda *a, **k: None
+        try:
+            s.copper_links()
+        finally:
+            messagebox.askyesno, messagebox.showinfo = orig
+        added = [e for e in s.p['connections'] if e['source'] == 'vision']
+        self.assertTrue(added)
+        self.assertTrue(all(e['state'] == 'visual' for e in added))
+        self.assertEqual(core.graph(s.p), {})  # nothing verified automatically
+        truth = {frozenset(x) for g in t['visible_nets'] for x in __import__('itertools').combinations(g, 2)}
+        self.assertTrue(all(frozenset((e['a'], e['b'])) in truth for e in added))
+
     def test_setup_window_opens(self):
         import tkinter as tk
         from pcb_studio.setup import show_setup

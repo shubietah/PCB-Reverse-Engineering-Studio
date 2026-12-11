@@ -1,4 +1,10 @@
 # Changelog
+## 0.5.0 Alpha — M3 verification
+- Schema v5: measurement power state, instrument, source and raw import data; resistance/continuity/diode/capacitance refused on a powered board; only unpowered readings can support verification; linked readings recorded in state history.
+- Verify tab: prioritized queue (contradictions, visual, unknown, inferred, unresolved pins) with safe next checks.
+- Visible-copper pad-to-pad candidates (source "vision", never verified automatically); synthetic benchmark.
+- KiCad netlist import (s-expression and XML, bounded parsing) and comparison: precision, recall, false joins, splits.
+- Instrument CSV/TSV import with staging and technician-assigned endpoints.
 ## 0.4.0 Alpha — M2 identification
 - Offline knowledgebase: cited knowledge packs, datasheet PDF indexing, marking lookup with package/pin filters and OCR-confusion variants, cited pinouts with conflict detection, full-text search; references included in local AI prompts and agent handover.
 - Schema v4: package, outline (bbox), candidate/confirmed identification with citations, pin names (shown with "?" until confirmed).

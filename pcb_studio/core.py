@@ -22,7 +22,7 @@ from pathlib import Path
 from collections import defaultdict
 from . import geometry
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 STATES = ('inferred', 'visual', 'electrical', 'unknown', 'rejected')
 STATE_LABELS = {
     'electrical': 'verified (electrical)',
@@ -31,9 +31,12 @@ STATE_LABELS = {
     'unknown': 'unknown / inconclusive',
     'rejected': 'rejected (not connected)',
 }
-SOURCES = ('manual', 'ai', 'import')
+SOURCES = ('manual', 'ai', 'import', 'vision')
 SIDES = ('front', 'back')
 MEASUREMENT_MODES = ('continuity', 'resistance', 'diode', 'voltage', 'current', 'frequency', 'capacitance', 'other')
+POWER_STATES = ('unpowered', 'powered', 'unknown')
+# Modes that inject test current: only valid (and safe for the meter) on an unpowered, discharged board.
+UNPOWERED_ONLY = ('continuity', 'resistance', 'diode', 'capacitance')
 MAX_PROJECT_BYTES = 64 * 1024 * 1024
 MAX_AUDIT = 20000
 EXPORT_FILES = ('verified-netlist.json', 'connectivity-report.json', 'components.csv', 'connections.csv',
@@ -269,16 +272,25 @@ def add_connection(p, a, b, state, evidence, source='manual'):
     return e['id']
 
 
-def set_connection_state(p, cid, state, evidence):
-    """Explicit, human-initiated reclassification with mandatory evidence."""
+def set_connection_state(p, cid, state, evidence, measurement_ids=()):
+    """Explicit, human-initiated reclassification with mandatory evidence.
+
+    measurement_ids link supporting readings; they must join the same two
+    endpoints, and only unpowered readings may support a verified link."""
     e = find_connection(p, cid)
     if state not in STATES:
         raise ValueError('Invalid evidence state')
     if not str(evidence).strip():
         raise ValueError('Record the evidence for this change')
+    for mid in measurement_ids:
+        m = find_measurement(p, mid)
+        if {m['a'], m['b']} != {e['a'], e['b']}:
+            raise ValueError('Linked measurement is between different endpoints')
+        if state == 'electrical' and m['power_state'] != 'unpowered':
+            raise ValueError('Only readings taken unpowered can support a verified connection')
     if state == e['state']:
         return
-    e['history'].append({'time': now(), 'from': e['state'], 'to': state, 'evidence': str(evidence)})
+    e['history'].append({'time': now(), 'from': e['state'], 'to': state, 'evidence': str(evidence), 'measurements': list(measurement_ids)})
     log(p, 'set_connection_state', f'{cid} {e["a"]}-{e["b"]} {e["state"]} -> {state}: {evidence}')
     e['state'] = state
 
@@ -291,16 +303,31 @@ def delete_connection(p, cid):
 
 # --- measurements ---------------------------------------------------------
 
-def add_measurement(p, a, b, mode, value, unit, conditions):
-    ends = set(endpoints(p))
+def _check_measurement(ends, a, b, mode, conditions, power_state, source):
     if a not in ends or b not in ends or a == b or not str(conditions).strip():
         raise ValueError('Two distinct endpoints and conditions required')
     if mode not in MEASUREMENT_MODES:
         raise ValueError('Unknown measurement mode')
-    m = dict(id=new_id(), a=a, b=b, mode=mode, value=finite(value), unit=str(unit), conditions=str(conditions), created=now())
+    if power_state not in POWER_STATES or source not in ('manual', 'import'):
+        raise ValueError('Invalid power state or source')
+    if mode in UNPOWERED_ONLY and power_state == 'powered':
+        raise ValueError(f'{mode} readings are only valid on an unpowered, discharged board; disconnect power first')
+
+
+def add_measurement(p, a, b, mode, value, unit, conditions, power_state='unknown', instrument='', source='manual', raw=None):
+    _check_measurement(set(endpoints(p)), a, b, mode, conditions, power_state, source)
+    m = dict(id=new_id(), a=a, b=b, mode=mode, value=finite(value), unit=str(unit), conditions=str(conditions), created=now(),
+             power_state=power_state, instrument=str(instrument), source=source, raw=raw)
     p['measurements'].append(m)
-    log(p, 'add_measurement', f'{m["id"]} {a}-{b} {mode} {m["value"]} {unit}; {conditions}')
+    log(p, 'add_measurement', f'{m["id"]} {a}-{b} {mode} {m["value"]} {unit} [{power_state}] ({source}); {conditions}')
     return m['id']
+
+
+def find_measurement(p, mid):
+    for m in p['measurements']:
+        if m['id'] == mid:
+            return m
+    raise ValueError('Unknown measurement id')
 
 
 # --- images ---------------------------------------------------------------
@@ -505,6 +532,47 @@ def graph(p):
     return {f'N{i:03}': sorted(v) for i, v in enumerate(sorted([v for v in groups.values() if len(v) > 1], key=lambda v: sorted(v)), 1)}
 
 
+CHECKS = {
+    'visual': 'Board unpowered and discharged: measure resistance {a} to {b} (both probe points exactly on the pads), then inspect the copper path end to end. '
+              'A low reading through a component, inductor or zero-ohm link is not direct copper; record what you saw.',
+    'inferred': 'No visible path yet. Look for the trace/via on both sides (use the registered overlay), then measure {a} to {b} unpowered. '
+                'Keep it inferred or mark unknown if inconclusive.',
+    'unknown': 'Previously inconclusive. Try a different method: inspect under magnification, check for vias under parts, or measure {a} to {b} '
+               'with the board unpowered and discharged; record conditions.',
+}
+
+
+def verification_queue(p):
+    """Ordered work list: contradictions first, then unverified records (visual, unknown, inferred), then
+    located pins with no records. Each item carries existing readings and a safe next check."""
+    items = []
+    try:
+        graph(p)
+    except ValueError as e:
+        items.append({'priority': 0, 'kind': 'contradiction', 'title': 'Contradiction in verified graph', 'detail': str(e),
+                      'check': 'Stop. Re-measure the links in this net unpowered and reconcile before adding more verified links.'})
+    readings = defaultdict(list)
+    for m in p['measurements']:
+        readings[frozenset((m['a'], m['b']))].append(m)
+    order = {'visual': 1, 'unknown': 2, 'inferred': 3}
+    for e in p['connections']:
+        if e['state'] in order:
+            rs = readings.get(frozenset((e['a'], e['b'])), [])
+            items.append({'priority': order[e['state']] + (0.5 if e['source'] in ('ai', 'vision') else 0), 'kind': 'connection', 'id': e['id'],
+                          'a': e['a'], 'b': e['b'], 'state': e['state'], 'source': e['source'],
+                          'title': f"{e['a']} ↔ {e['b']} ({STATE_LABELS[e['state']]}{', ' + e['source'] if e['source'] != 'manual' else ''})",
+                          'readings': [f"{m['mode']} {m['value']} {m['unit']} [{m['power_state']}]" for m in rs],
+                          'check': CHECKS[e['state']].format(a=e['a'], b=e['b'])})
+    touched = {x for e in p['connections'] for x in (e['a'], e['b'])}
+    for ref, c in p['parts'].items():
+        for pin, pos in c['pins'].items():
+            a = f'{ref}:{pin}'
+            if pos and a not in touched:
+                items.append({'priority': 4, 'kind': 'unresolved', 'a': a, 'title': f'{a} has no connection records',
+                              'check': 'Trace visible copper from this pad on both sides; record candidates (visual/inferred) or mark it unknown.'})
+    return sorted(items, key=lambda i: (i['priority'], i['title']))
+
+
 def connectivity_report(p):
     """Every connection record grouped by evidence class, plus unresolved endpoints."""
     nets = graph(p)
@@ -541,6 +609,15 @@ def migrate(data):
             c.setdefault('package', ''); c.setdefault('identification', None); c.setdefault('pin_names', {}); c.setdefault('bbox', None)
         data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 3 -> 4'})
         data['version'] = v = 4
+    if v == 4:
+        for m in data.get('measurements', []):
+            m.setdefault('mode', 'other')
+            if m['mode'] not in MEASUREMENT_MODES:
+                m['mode'] = 'other'
+            # Older records stored power state only in free text; do not guess it.
+            m.setdefault('power_state', 'unknown'); m.setdefault('instrument', ''); m.setdefault('source', 'manual'); m.setdefault('raw', None)
+        data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 4 -> 5'})
+        data['version'] = v = 5
     if v != SCHEMA_VERSION:
         raise ValueError(f'Unsupported project version: {v!r}')
     return data
@@ -589,10 +666,10 @@ def validate(p):
         q['connections'].append({'id': str(e['id']), 'a': e['a'], 'b': e['b'], 'state': e['state'], 'evidence': str(e['evidence']),
                                  'source': e['source'], 'created': e.get('created'), 'history': list(e.get('history', []))})
     for m in p['measurements']:
-        if m['a'] not in ends or m['b'] not in ends or m['a'] == m['b'] or not str(m['conditions']).strip():
-            raise ValueError('Invalid measurement record')
+        _check_measurement(ends, m['a'], m['b'], m['mode'], m['conditions'], m['power_state'], m['source'])
         q['measurements'].append({'id': str(m['id']), 'a': m['a'], 'b': m['b'], 'mode': str(m['mode']), 'value': finite(m['value']),
-                                  'unit': str(m['unit']), 'conditions': str(m['conditions']), 'created': m.get('created')})
+                                  'unit': str(m['unit']), 'conditions': str(m['conditions']), 'created': m.get('created'),
+                                  'power_state': m['power_state'], 'instrument': str(m.get('instrument', '')), 'source': m['source'], 'raw': m.get('raw')})
     for key in ('images', 'image_meta', 'notes', 'ai_reviews', 'audit', 'calibration', 'registration'):
         q[key] = p.get(key, q[key])
     lids = set()
@@ -682,8 +759,8 @@ def export(p, folder, overwrite=False):
                                         ' '.join(c['pins']), ' '.join(f'{k}={pin_label(c, k)}' for k in c['pins'] if pin_label(c, k))] for r, c in p['parts'].items()])
     out['connections.csv'] = _csv_text(['id', 'a', 'b', 'state', 'state_label', 'source', 'evidence'],
                                        [[e['id'], e['a'], e['b'], e['state'], STATE_LABELS[e['state']], e['source'], e['evidence']] for e in p['connections']])
-    out['measurements.csv'] = _csv_text(['id', 'a', 'b', 'mode', 'value', 'unit', 'conditions'],
-                                        [[m[k] for k in ['id', 'a', 'b', 'mode', 'value', 'unit', 'conditions']] for m in p['measurements']])
+    out['measurements.csv'] = _csv_text(['id', 'a', 'b', 'mode', 'value', 'unit', 'power_state', 'instrument', 'source', 'conditions'],
+                                        [[m[k] for k in ['id', 'a', 'b', 'mode', 'value', 'unit', 'power_state', 'instrument', 'source', 'conditions']] for m in p['measurements']])
     # A readable net-labelled drawing; generic boxes do not assert component pin functions.
     esc = lambda x: html.escape(str(x))
     y, body = 70, []

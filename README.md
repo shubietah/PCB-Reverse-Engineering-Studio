@@ -1,6 +1,6 @@
 # PCB Reverse Engineering Studio
 
-**Free, open-source • Windows & Linux • Offline-first • Alpha v0.4.0**
+**Free, open-source • Windows & Linux • Offline-first • Alpha v0.5.0**
 
 A desktop workbench for reconstructing electrical connectivity from actual PCB photographs, component identification and technician-verified measurements. No paid AI API or website is required. Local AI is optional, and its findings remain hypotheses until independently verified.
 
@@ -13,6 +13,7 @@ A desktop workbench for reconstructing electrical connectivity from actual PCB p
 - **Local engineering knowledgebase** (offline SQLite): import cited knowledge packs and datasheet PDFs you are authorized to use, look up marking codes (with package/pin-count filtering and OCR-confusion variants), view cited pinouts with source conflicts flagged, full-text datasheet search. Lookups produce candidate identifications only; confirming needs written evidence. See [docs/KNOWLEDGEBASE.md](docs/KNOWLEDGEBASE.md).
 - Marking OCR with Tesseract: several preprocessing variants and all four rotations, each reading with its confidence.
 - Component detection proposals (classical computer-vision baseline, no trained weights) that you accept or ignore; precision/recall measured on held-out synthetic boards. OpenCV visual-line candidate preview.
+- **Verification workflow** ([docs/VERIFICATION.md](docs/VERIFICATION.md)): a Verify queue with safe next checks; measurements with power state (resistance/continuity/diode refused on a powered board); instrument CSV import with technician-assigned endpoints; visible-copper pad-to-pad candidates; comparison of the verified graph with an independent KiCad netlist (precision, recall, false joins).
 - Evidence-based connectivity with five separate classes: **verified (electrical)**, **visual candidate**, **inferred candidate**, **unknown / inconclusive** and **rejected**. Only verified records form nets; every other class stays separate in the data model, the UI and the exports (connectivity-report.json). Endpoints with no verified link are listed as unresolved.
 - AI or imported proposals can never be created as verified. A person can reclassify a record only through an explicit dialog that requires written evidence; every change is kept in the record's history and the project audit trail.
 - Source photo SHA-256 hashes, append-only audit trail, schema migration (v1 projects open automatically), atomic saves and exports that refuse to overwrite without confirmation.
