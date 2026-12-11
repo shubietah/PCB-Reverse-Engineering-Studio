@@ -1,6 +1,23 @@
 PCB Reverse Engineering Studio — test record
 ============================================
 
+## v0.9.0 Alpha (M7 training studio) — 2026-12-11
+Environment: as v0.8.0.
+Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v
+Result: 112 tests, all PASS. New M7 tests:
+
+test_training_studio_build_and_activate (test_gui_smoke.GuiSmoke.test_training_studio_build_and_activate) ... ok
+test_build_from_projects_with_licences (test_m7.Datasets.test_build_from_projects_with_licences) ... ok
+test_changed_photo_or_contradiction_refused (test_m7.Datasets.test_changed_photo_or_contradiction_refused) ... ok
+test_leakage_detected (test_m7.Datasets.test_leakage_detected) ... ok
+test_split_by_family (test_m7.Datasets.test_split_by_family) ... ok
+test_weights_file_kept_verified_not_run (test_m7.Registry.test_weights_file_kept_verified_not_run) ... ok
+test_tune_register_activate_rollback (test_m7.Tuning.test_tune_register_activate_rollback) ... ok
+
+Manual benchmark (synthetic CC0 dataset, families syn-0..syn-4 with 4 boards each; train syn-0/3/4, val syn-1, test syn-2; grid of 6 settings):
+chosen {diff_threshold 26, fill_min 0.7, round_max 0.83}: train F1 0.777, val F1 0.667, held-out test precision 0.982 / recall 0.964 / F1 0.973;
+built-in baseline on the same test split: precision 0.873 / recall 0.982 / F1 0.924. The val/test gap shows how small the synthetic splits are.
+
 ## v0.8.0 Alpha (M6 analysis and reports) — 2026-12-11
 Environment: as v0.7.0.
 Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v

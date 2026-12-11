@@ -1,4 +1,8 @@
 # Changelog
+## 0.9.0 Alpha — M7 training studio
+- training.py: datasets from reviewed projects with mandatory licence, source and board family; family-level train/val/test split with leakage check; labels only from reviewed data (outlines, confirmed identities, pin anchors, verified nets, rejected pairs); SHA-256 manifest; COCO export; synthetic CC0 dataset generator.
+- Detector tuning (grid search on train, val/test reported, baseline compared on the same held-out split) and a per-user model registry: versions with dataset hash, metrics and licence; activation requires held-out metrics; lower-scoring versions need a written override; rollback; weight files hash-verified.
+- Detect uses the active registered detector version and records it on each proposal. Tools → Training studio in the GUI.
 ## 0.8.0 Alpha — M6 analysis and reports
 - analysis.py: rails, power stages and block hypotheses (decoupling, pull-up/down, divider, feedback divider with marking ratio) from verified nets, pin names and identities only; every hypothesis carries evidence, assumptions and a confirming check.
 - Schema v7: diagnosis log (symptom, hazard class, linked readings, alternative causes, next safe check, verified outcome) with a safety acknowledgement for mains, high-voltage and battery-pack equipment.

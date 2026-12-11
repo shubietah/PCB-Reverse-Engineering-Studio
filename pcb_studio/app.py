@@ -59,6 +59,8 @@ class Studio(tk.Tk):
         em.add_command(label='Undo', accelerator='Ctrl+Z', command=self.undo); em.add_command(label='Redo', accelerator='Ctrl+Y', command=self.redo)
         em.add_separator(); em.add_command(label='Edit selected component…', command=self.edit_part); em.add_command(label='Move selected component (click)', command=lambda: self.set_mode('move'))
         menu.add_cascade(label='Edit', menu=em)
+        tm = tk.Menu(menu, tearoff=False); tm.add_command(label='Training studio…', command=self.training_studio)
+        menu.add_cascade(label='Tools', menu=tm)
         hm = tk.Menu(menu, tearoff=False); hm.add_command(label='Setup & Downloads', command=lambda: show_setup(self)); hm.add_command(label='Workflow', command=self.help)
         menu.add_cascade(label='Help', menu=hm); self.config(menu=menu)
 
@@ -1054,7 +1056,9 @@ class Studio(tk.Tk):
             side = self.side.get(); mm = core.mm_per_px(self.p, side)
             with Image.open(p) as im:
                 arr = np.array(im.convert('RGB')); w, h = im.size
-            props = detect.propose_components(arr, min_size_px=(1.0 / mm) if mm else None)
+            from . import training
+            model, params = training.active_detector()
+            props = [dict(pr, detector=model) for pr in detect.propose_components(arr, min_size_px=(1.0 / mm) if mm else None, **params)]
         except Exception as e:
             return self.error(e)
         existing = [c['bbox'] for c in self.p['parts'].values() if c['side'] == side and c.get('bbox')]
@@ -1064,7 +1068,7 @@ class Studio(tk.Tk):
             if any(detect.iou(nb, b) > 0.5 for b in existing): continue
             self.proposals.append(dict(pr, side=side, nbox=[min(1, max(0, v)) for v in nb]))
         self.refresh_proposals(); self.draw_overlay()
-        self.status.set(f'{len(props)} proposals from {detect.DETECTOR_NAME} — unverified; accept only real components')
+        self.status.set(f'{len(props)} proposals from {model} — unverified; accept only real components')
 
     def refresh_proposals(self):
         self.prop_list.delete(0, 'end')
@@ -1365,6 +1369,117 @@ class Studio(tk.Tk):
         else:
             nxt = self.askstr('Next safe check', 'Next safe check:', '')
             if nxt is not None: self.mutate('update diagnosis', core.update_diagnosis, s[0], None, None, nxt)
+
+    # --- training studio ----------------------------------------------------------
+    def training_studio(self):
+        from . import training
+        w = tk.Toplevel(self); w.title('Training studio'); w.geometry('900x560'); self._last_dialog = w
+        f = ttk.Frame(w, padding=8); f.pack(fill='both', expand=True)
+        ttk.Label(f, text='Datasets are built only from reviewed annotations of boards you are licensed to use, split by board family. '
+                          'Model versions need held-out test results; activation and rollback are logged.', wraplength=860).pack(anchor='w')
+        tree = ttk.Treeview(f, columns=('f1', 'p', 'r', 'dataset', 'licence', 'active'), show='tree headings', height=8)
+        for c, t, wd in (('#0', 'Model version', 230), ('f1', 'Test F1', 70), ('p', 'Precision', 70), ('r', 'Recall', 70), ('dataset', 'Dataset', 170), ('licence', 'Licence', 120), ('active', 'Active', 60)):
+            tree.heading(c, text=t); tree.column(c, width=wd)
+        tree.pack(fill='x', pady=4)
+        info = tk.Text(f, height=12, wrap='word'); info.pack(fill='both', expand=True)
+
+        def refresh():
+            tree.delete(*tree.get_children()); r = training.load_registry(); act = r['active'].get('detector', 'builtin')
+            tree.insert('', 'end', iid='builtin', text='builtin (classical-baseline-v1)', values=('', '', '', '', 'MIT', '✓' if act == 'builtin' else ''))
+            for m in r['models']:
+                mt = m['metrics']
+                tree.insert('', 'end', iid=m['id'], text=m['id'], values=(mt.get('f1', ''), mt.get('precision', ''), mt.get('recall', ''),
+                                                                         f"{m['dataset']['name']} v{m['dataset']['version']}", m['licence'], '✓' if act == m['id'] else ''))
+
+        def show(text):
+            info.delete('1.0', 'end'); info.insert('1.0', text)
+
+        def activate():
+            sel = tree.selection()
+            if not sel: return self.error('Select a model version')
+            try: training.activate('detector', sel[0])
+            except PermissionError as e:
+                reason = self.askstr('Override', f'{e}\nReason for activating anyway:', '')
+                if not reason: return
+                try: training.activate('detector', sel[0], True, reason)
+                except Exception as e2: return self.error(e2)
+            except Exception as e: return self.error(e)
+            refresh(); show(f'Active detector: {training.active_detector()[0]}')
+
+        def rollback():
+            try: show(f'Rolled back to {training.rollback("detector")}')
+            except Exception as e: return self.error(e)
+            refresh()
+
+        def tune(folder=None):
+            folder = folder or filedialog.askdirectory(title='Dataset folder (contains dataset.json)', parent=w)
+            if not folder: return
+            try: ds = training.load_dataset(folder)
+            except Exception as e: return self.error(e)
+            show(f"Tuning on {ds['name']} (train: {', '.join(ds['splits']['train'])}; held-out test: {', '.join(ds['splits']['test'])})…")
+            res = {}
+
+            def run():
+                try: res['r'] = training.tune_detector(ds)
+                except Exception as e: res['e'] = e
+                self.after(0, done)
+
+            def done():
+                if 'e' in res: return self.error(res['e'])
+                r = res['r']; t, b = r['test'], r['baseline_test']
+                show(f"Best parameters (chosen on train): {r['params']}\nTrain F1 {r['train']['f1']}"
+                     + (f", val F1 {r['val']['f1']}" if r['val'] else '') + f"\nHeld-out test: precision {t['precision']}, recall {t['recall']}, F1 {t['f1']} "
+                     f"({t['images']} images)\nBuilt-in baseline on the same test split: precision {b['precision']}, recall {b['recall']}, F1 {b['f1']}")
+                lic_default = ds['licences'][0] if len(ds['licences']) == 1 else 'authorized-private'
+                lic = self.askstr('Register model version', f"Licence for this version ({', '.join(training.LICENCES)}):", lic_default)
+                if not lic: return
+                try: mid = training.register('detector', 'tuned-baseline', t, ds, lic.strip(), params=r['params'], notes=f"grid {r['grid_size']}")
+                except Exception as e: return self.error(e)
+                refresh(); info.insert('end', f'\nRegistered {mid}. Activate it to use it for Detect.')
+            threading.Thread(target=run, daemon=True).start()
+            return res
+
+        row = ttk.Frame(f); row.pack(fill='x', pady=4)
+        for t, fn in (('Build dataset from projects…', lambda: self.dataset_builder(w)), ('Tune detector on dataset…', tune),
+                      ('Activate selected', activate), ('Roll back', rollback)):
+            ttk.Button(row, text=t, command=fn).pack(side='left', padx=2)
+        refresh(); show(f'Active detector: {training.active_detector()[0]}. Registry: {training.registry_dir()}')
+        return {'tree': tree, 'tune': tune, 'activate': activate, 'rollback': rollback, 'refresh': refresh, 'info': info}
+
+    def dataset_builder(self, parent):
+        from . import training
+        w = tk.Toplevel(parent); w.title('Build dataset'); self._last_dialog = w
+        f = ttk.Frame(w, padding=8); f.pack(fill='both', expand=True)
+        ttk.Label(f, text='Add Studio project folders you are licensed to use. Family = boards of the same design/revision (kept in one split).', wraplength=640).pack(anchor='w')
+        tree = ttk.Treeview(f, columns=('licence', 'family', 'source'), show='tree headings', height=6)
+        for c, t in (('#0', 'Project'), ('licence', 'Licence'), ('family', 'Family'), ('source', 'Source')): tree.heading(c, text=t)
+        tree.pack(fill='both', expand=True)
+        boards = []
+        lic = tk.StringVar(value='own-work'); fam = tk.StringVar(); src = tk.StringVar(); name = tk.StringVar(value='my-boards')
+        row = ttk.Frame(f); row.pack(fill='x', pady=3)
+        ttk.Label(row, text='Licence').pack(side='left'); ttk.Combobox(row, textvariable=lic, values=training.LICENCES, state='readonly', width=18).pack(side='left')
+        ttk.Label(row, text='Family').pack(side='left'); ttk.Entry(row, textvariable=fam, width=14).pack(side='left')
+        ttk.Label(row, text='Source').pack(side='left'); ttk.Entry(row, textvariable=src, width=18).pack(side='left')
+
+        def add(folder=None):
+            folder = folder or filedialog.askdirectory(title='Studio project folder', parent=w)
+            if not folder: return
+            if not fam.get().strip() or not src.get().strip(): return self.error('Enter the board family and source first')
+            boards.append({'folder': folder, 'licence': lic.get(), 'family': fam.get().strip(), 'source': src.get().strip()})
+            tree.insert('', 'end', text=Path(folder).name, values=(lic.get(), fam.get().strip(), src.get().strip()))
+
+        def build(out=None):
+            out = out or filedialog.askdirectory(title='Empty folder for the dataset', parent=w)
+            if not out: return
+            try: ds = training.build_dataset(boards, out, name.get().strip() or 'dataset')
+            except Exception as e: return self.error(e)
+            messagebox.showinfo('Dataset', f"{len(ds['boards'])} boards; train {ds['splits']['train']}, val {ds['splits']['val']}, test {ds['splits']['test']}.\n"
+                                f"{'Open licences only.' if ds['shareable'] else 'Contains private licences: do not publish.'}", parent=w)
+            w.destroy()
+        row = ttk.Frame(f); row.pack(fill='x')
+        ttk.Label(row, text='Dataset name').pack(side='left'); ttk.Entry(row, textvariable=name, width=20).pack(side='left')
+        ttk.Button(row, text='Add project…', command=add).pack(side='left', padx=4); ttk.Button(row, text='Create dataset…', command=build).pack(side='left')
+        return {'add': add, 'build': build, 'family': fam, 'source': src, 'licence': lic, 'boards': boards}
 
     def handover(self):
         f = filedialog.askdirectory(title='Export context for external agent')

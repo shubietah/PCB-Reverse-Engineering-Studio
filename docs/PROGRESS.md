@@ -13,8 +13,9 @@ Each agent records commit/PR, test command, result, fixture provenance, known li
 | M4 Native KiCad schematic, ERC, boardview | **Implemented; gate met on synthetic boards with KiCad 7.0.11** | kicad-cli re-reads the generated schematic and its netlist equals the verified graph (demo board + test boards; enforced in Linux CI). Cross-probing with KiCad itself and real-board schematics outstanding |
 | M5 Local AI manager, structured proposals, optional cloud adapters | **Implemented; gate met with mocked providers** | Offline: everything except the explicit cloud send works without network; send preview + digest-bound consent enforced in code; keys never on disk (tests check the settings file); cap enforced before any request. Live provider calls not exercised |
 | M6 Functional circuit analysis, diagnosis, reports | **Implemented; expert review outstanding** | Assumptions and safety gates enforced in the data model and stated in every hypothesis; analysis uses verified links only (tested); report has an independent-review block. The gate's expert review of real analyses has not happened. PDF via browser print, no Word export, no SPICE |
-| M7 Training studio, datasets, local model versioning | Next | — |
-| M8–M9 | Not started | — |
+| M7 Training studio, datasets, local model versioning | **Implemented; gate met on synthetic data** | Held-out benchmark by board family with baseline comparison; licences mandatory and recorded through dataset → model; activation gate and rollback tested. No real labelled boards yet; no neural-network training or ONNX runtime |
+| M8 Windows installer, Linux package | Next | — |
+| M9 | Not started (needs separate owner approval) | — |
 
 ## Checkpoint log
 
@@ -65,3 +66,10 @@ Each agent records commit/PR, test command, result, fixture provenance, known li
 - Tests: 105 pass. New: test_m6 (8: synthetic adjustable-LDO circuit with decoupling, feedback divider and pull-up; candidate vs confirmed names; inferred links ignored; incomplete stage; contradiction stop; diagnosis gate/outcome; HTML/Markdown report escaping and sections), GUI analysis/diagnosis/report (1).
 - Limitations: block recognition covers only simple two-pin patterns; resistor values come only from explicit markings (EIA codes not decoded); no regulator equations without an exact datasheet value; no Word export (print the HTML to PDF instead); optional SPICE not implemented; needs expert review on real boards.
 - Next: M7 — training studio: labelled datasets from accepted annotations, dataset licences, local model registry with versioning and rollback, held-out benchmarks.
+
+### 2026-12-11 — v0.9.0 Alpha: M7 training studio (branch m7-training-studio, stacked on M6)
+- Added: training.py (datasets, licences, family split, COCO, detector tuning, registry with activation gate and rollback), Tools → Training studio window, Detect uses the active version, AI_TRAINING_PLAN status notes.
+- Tests: 112 pass. New: test_m7 (6: family split, dataset build from projects with licence/source/family checks, changed photo and contradiction refused, tamper and leakage detection, tune → register → activate → override → rollback, weight-file hash verification), GUI dataset build + activation (1).
+- Example (synthetic, 5 families × 4 boards, seed-generated): tuned parameters reached held-out test F1 0.973 vs 0.924 for the baseline on the same split. Synthetic numbers only.
+- Limitations: tuning covers the classical detector's parameters only; no PyTorch training, ONNX inference or LLM fine-tuning in-app (datasets export COCO for external tools); no real labelled dataset exists yet.
+- Next: M8 — Windows installer and Linux package with reproducible build runners.
