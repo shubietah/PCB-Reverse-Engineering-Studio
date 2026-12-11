@@ -1,86 +1,386 @@
-"""Project data and conservative electrical graph. No network dependencies."""
-import json, re, math, csv, html, os, uuid
+"""Project data model and conservative electrical graph.
+
+Platform-neutral and free of network dependencies so it can be reused by the
+desktop GUI, tests, command-line tools and an eventual web service.
+
+Connectivity evidence classes (never merged with each other):
+
+* ``electrical`` - verified: direct electrical equivalence confirmed by a
+  technician (measurement plus inspection / documentation). Only these
+  records merge endpoints into verified nets.
+* ``visual``     - a continuous copper path is visible in a photograph.
+* ``inferred``   - deduced from topology, datasheets or AI proposals.
+* ``unknown``    - investigated but inconclusive; kept so the question is
+  not lost and is not silently treated as "no connection".
+* ``rejected``   - shown NOT to be directly connected.  A rejected record
+  inside a verified net is a contradiction and blocks verified export.
+
+Endpoints that appear in no electrical record are reported as unresolved.
+"""
+import json, re, math, csv, html, os, uuid, hashlib, datetime, tempfile
 from pathlib import Path
 from collections import defaultdict
-STATES=('inferred','visual','electrical','rejected')
+
+SCHEMA_VERSION = 2
+STATES = ('inferred', 'visual', 'electrical', 'unknown', 'rejected')
+STATE_LABELS = {
+    'electrical': 'verified (electrical)',
+    'visual': 'visual candidate',
+    'inferred': 'inferred candidate',
+    'unknown': 'unknown / inconclusive',
+    'rejected': 'rejected (not connected)',
+}
+SOURCES = ('manual', 'ai', 'import')
+SIDES = ('front', 'back')
+MEASUREMENT_MODES = ('continuity', 'resistance', 'diode', 'voltage', 'current', 'frequency', 'capacitance', 'other')
+MAX_PROJECT_BYTES = 64 * 1024 * 1024
+MAX_AUDIT = 20000
+EXPORT_FILES = ('verified-netlist.json', 'connectivity-report.json', 'components.csv', 'connections.csv',
+                'measurements.csv', 'schematic.svg', 'verified.net', 'project-snapshot.json')
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def new_id():
+    return uuid.uuid4().hex[:12]
+
+
 def new_project(name='Untitled'):
-    return {'version':1,'name':name,'images':{},'parts':{},'connections':[],'measurements':[],'notes':'','ai_reviews':[]}
+    return {'version': SCHEMA_VERSION, 'name': str(name), 'images': {}, 'image_meta': {}, 'parts': {},
+            'connections': [], 'measurements': [], 'notes': '', 'ai_reviews': [], 'audit': []}
+
+
 def finite(x):
-    x=float(x)
-    if not math.isfinite(x): raise ValueError('Non-finite number')
+    x = float(x)
+    if not math.isfinite(x):
+        raise ValueError('Non-finite number')
     return x
 
-def add_part(p,ref,kind,mark,side,x,y,pins):
-    ref=ref.strip().upper(); pins=[str(v).strip() for v in pins]
-    if not re.fullmatch(r'[A-Z][A-Z0-9_-]{0,39}',ref) or ref in p['parts']: raise ValueError('Unique reference required, e.g. U1')
-    if side not in ('front','back') or not pins or len(pins)>256 or len(set(pins))!=len(pins) or any(not v or ':' in v for v in pins): raise ValueError('Invalid side or pins')
-    x,y=finite(x),finite(y)
-    if not 0<=x<=1 or not 0<=y<=1: raise ValueError('Coordinates outside image')
-    p['parts'][ref]={'kind':kind,'mark':mark,'side':side,'x':x,'y':y,'pins':{v:None for v in pins}}
+
+def log(p, action, detail=''):
+    """Append an audit record. The audit trail is append-only by convention."""
+    p.setdefault('audit', []).append({'time': now(), 'action': str(action), 'detail': str(detail)[:2000]})
+    if len(p['audit']) > MAX_AUDIT:
+        del p['audit'][:len(p['audit']) - MAX_AUDIT]
+
+
+# --- components -----------------------------------------------------------
+
+def _check_part(ref, side, x, y, pins):
+    ref = str(ref).strip().upper()
+    pins = [str(v).strip() for v in pins]
+    if not re.fullmatch(r'[A-Z][A-Z0-9_-]{0,39}', ref):
+        raise ValueError('Unique reference required, e.g. U1')
+    if side not in SIDES or not pins or len(pins) > 256 or len(set(pins)) != len(pins) or any(not v or ':' in v or len(v) > 16 for v in pins):
+        raise ValueError('Invalid side or pins')
+    x, y = finite(x), finite(y)
+    if not 0 <= x <= 1 or not 0 <= y <= 1:
+        raise ValueError('Coordinates outside image')
+    return ref, pins, x, y
+
+
+def add_part(p, ref, kind, mark, side, x, y, pins):
+    ref, pins, x, y = _check_part(ref, side, x, y, pins)
+    if ref in p['parts']:
+        raise ValueError('Unique reference required, e.g. U1')
+    p['parts'][ref] = {'kind': str(kind), 'mark': str(mark), 'side': side, 'x': x, 'y': y, 'pins': {v: None for v in pins}}
+    log(p, 'add_part', f'{ref} {kind} {mark!r} {side} pins={",".join(pins)}')
     return ref
 
-def endpoints(p): return [f'{ref}:{pin}' for ref,c in p['parts'].items() for pin in c['pins']]
-def add_connection(p,a,b,state,evidence):
-    if a==b or a not in endpoints(p) or b not in endpoints(p) or state not in STATES: raise ValueError('Invalid connection')
-    if not evidence.strip(): raise ValueError('Record evidence or reason')
-    if any({e['a'],e['b']}=={a,b} for e in p['connections']): raise ValueError('Connection already exists; remove or edit it first')
-    p['connections'].append({'a':a,'b':b,'state':state,'evidence':evidence})
-def add_measurement(p,a,b,mode,value,unit,conditions):
-    if a not in endpoints(p) or b not in endpoints(p) or a==b or not conditions.strip(): raise ValueError('Two distinct endpoints and conditions required')
-    p['measurements'].append(dict(a=a,b=b,mode=mode,value=finite(value),unit=unit,conditions=conditions))
+
+def delete_part(p, ref):
+    if ref not in p['parts']:
+        raise ValueError('Unknown component')
+    del p['parts'][ref]
+    touches = lambda e: any(e[k].split(':', 1)[0] == ref for k in ('a', 'b'))
+    removed = [e for e in p['connections'] if touches(e)]
+    p['connections'] = [e for e in p['connections'] if not touches(e)]
+    p['measurements'] = [m for m in p['measurements'] if not touches(m)]
+    log(p, 'delete_part', f'{ref}; removed {len(removed)} connection records')
+
+
+def endpoints(p):
+    return [f'{ref}:{pin}' for ref, c in p['parts'].items() for pin in c['pins']]
+
+
+# --- connections ----------------------------------------------------------
+
+def find_connection(p, cid):
+    for e in p['connections']:
+        if e['id'] == cid:
+            return e
+    raise ValueError('Unknown connection id')
+
+
+def add_connection(p, a, b, state, evidence, source='manual'):
+    ends = set(endpoints(p))
+    if a == b or a not in ends or b not in ends or state not in STATES or source not in SOURCES:
+        raise ValueError('Invalid connection')
+    if not str(evidence).strip():
+        raise ValueError('Record evidence or reason')
+    if source != 'manual' and state == 'electrical':
+        raise ValueError('AI or imported proposals cannot be recorded as verified; record them as candidates')
+    if any({e['a'], e['b']} == {a, b} for e in p['connections']):
+        raise ValueError('Connection already exists; remove or edit it first')
+    e = {'id': new_id(), 'a': a, 'b': b, 'state': state, 'evidence': str(evidence), 'source': source,
+         'created': now(), 'history': []}
+    p['connections'].append(e)
+    log(p, 'add_connection', f'{e["id"]} {a}-{b} {state} ({source}): {evidence}')
+    return e['id']
+
+
+def set_connection_state(p, cid, state, evidence):
+    """Explicit, human-initiated reclassification with mandatory evidence."""
+    e = find_connection(p, cid)
+    if state not in STATES:
+        raise ValueError('Invalid evidence state')
+    if not str(evidence).strip():
+        raise ValueError('Record the evidence for this change')
+    if state == e['state']:
+        return
+    e['history'].append({'time': now(), 'from': e['state'], 'to': state, 'evidence': str(evidence)})
+    log(p, 'set_connection_state', f'{cid} {e["a"]}-{e["b"]} {e["state"]} -> {state}: {evidence}')
+    e['state'] = state
+
+
+def delete_connection(p, cid):
+    e = find_connection(p, cid)
+    p['connections'].remove(e)
+    log(p, 'delete_connection', f'{cid} {e["a"]}-{e["b"]} was {e["state"]}')
+
+
+# --- measurements ---------------------------------------------------------
+
+def add_measurement(p, a, b, mode, value, unit, conditions):
+    ends = set(endpoints(p))
+    if a not in ends or b not in ends or a == b or not str(conditions).strip():
+        raise ValueError('Two distinct endpoints and conditions required')
+    if mode not in MEASUREMENT_MODES:
+        raise ValueError('Unknown measurement mode')
+    m = dict(id=new_id(), a=a, b=b, mode=mode, value=finite(value), unit=str(unit), conditions=str(conditions), created=now())
+    p['measurements'].append(m)
+    log(p, 'add_measurement', f'{m["id"]} {a}-{b} {mode} {m["value"]} {unit}; {conditions}')
+    return m['id']
+
+
+# --- images ---------------------------------------------------------------
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def record_image(p, side, folder, filename, width, height, original_name=''):
+    if side not in SIDES or Path(filename).name != filename:
+        raise ValueError('Unsafe project image path')
+    path = Path(folder) / filename
+    p['images'][side] = filename
+    p['image_meta'][side] = {'sha256': sha256_file(path), 'width': int(width), 'height': int(height),
+                             'original_name': Path(original_name).name, 'imported': now()}
+    log(p, 'import_image', f'{side} {filename} sha256={p["image_meta"][side]["sha256"]} from {Path(original_name).name}')
+
+
+def verify_images(p, folder):
+    """Return a list of human-readable problems with stored source images."""
+    problems = []
+    for side, name in p['images'].items():
+        path = Path(folder) / name
+        meta = p['image_meta'].get(side)
+        if not path.is_file():
+            problems.append(f'{side}: {name} missing')
+        elif meta and meta.get('sha256') and sha256_file(path) != meta['sha256']:
+            problems.append(f'{side}: {name} changed since import (SHA-256 mismatch)')
+    return problems
+
+
+# --- graph ----------------------------------------------------------------
+
 def graph(p):
-    parent={a:a for a in endpoints(p)}
+    parent = {a: a for a in endpoints(p)}
+
     def root(a):
-        while parent[a]!=a: parent[a]=parent[parent[a]]; a=parent[a]
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
         return a
     for e in p['connections']:
-        if e['state']=='electrical': parent[root(e['a'])]=root(e['b'])
-    conflicts=[e for e in p['connections'] if e['state']=='rejected' and root(e['a'])==root(e['b'])]
-    if conflicts: raise ValueError('Conflicting rejected connection inside verified net: '+str(conflicts[0]))
-    groups=defaultdict(list)
-    for a in parent: groups[root(a)].append(a)
-    return {f'N{i:03}':sorted(v) for i,v in enumerate(sorted([v for v in groups.values() if len(v)>1],key=lambda v:sorted(v)),1)}
+        if e['state'] == 'electrical':
+            parent[root(e['a'])] = root(e['b'])
+    conflicts = [e for e in p['connections'] if e['state'] == 'rejected' and root(e['a']) == root(e['b'])]
+    if conflicts:
+        c = conflicts[0]
+        raise ValueError(f'Conflicting rejected connection inside verified net: {c["a"]} - {c["b"]} ({c["evidence"]})')
+    groups = defaultdict(list)
+    for a in parent:
+        groups[root(a)].append(a)
+    return {f'N{i:03}': sorted(v) for i, v in enumerate(sorted([v for v in groups.values() if len(v) > 1], key=lambda v: sorted(v)), 1)}
+
+
+def connectivity_report(p):
+    """Every connection record grouped by evidence class, plus unresolved endpoints."""
+    nets = graph(p)
+    verified = {a for v in nets.values() for a in v}
+    by_state = {s: [] for s in STATES}
+    for e in p['connections']:
+        by_state[e['state']].append({k: e[k] for k in ('id', 'a', 'b', 'evidence', 'source')})
+    return {'verified_nets': nets, 'candidates_and_unknowns': by_state,
+            'unresolved_endpoints': [a for a in endpoints(p) if a not in verified],
+            'note': 'Only electrical (verified) records form nets. Visual, inferred and unknown records are unverified.'}
+
+
+# --- schema validation & migration ---------------------------------------
+
+def migrate(data):
+    """Upgrade older project dictionaries to the current schema, in place copies."""
+    data = json.loads(json.dumps(data))
+    v = data.get('version')
+    if v == 1:
+        for e in data.get('connections', []):
+            e.setdefault('id', new_id()); e.setdefault('source', 'manual'); e.setdefault('created', None); e.setdefault('history', [])
+        for m in data.get('measurements', []):
+            m.setdefault('id', new_id()); m.setdefault('created', None)
+        data.setdefault('image_meta', {})
+        data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 1 -> 2'})
+        data['version'] = v = 2
+    if v != SCHEMA_VERSION:
+        raise ValueError(f'Unsupported project version: {v!r}')
+    return data
+
+
 def validate(p):
-    if p.get('version')!=1: raise ValueError('Unsupported project version')
-    q=new_project(str(p['name']))
-    for ref,c in p['parts'].items():
-        add_part(q,ref,c['kind'],c['mark'],c['side'],c['x'],c['y'],list(c['pins']))
-        for pin,pos in c['pins'].items():
+    p = migrate(p)
+    q = new_project(str(p['name']))
+    for ref, c in p['parts'].items():
+        r, pins, x, y = _check_part(ref, c['side'], c['x'], c['y'], list(c['pins']))
+        if r != ref or ref in q['parts']:
+            raise ValueError('Invalid component reference')
+        part = {'kind': str(c['kind']), 'mark': str(c['mark']), 'side': c['side'], 'x': x, 'y': y, 'pins': {}}
+        for pin, pos in c['pins'].items():
             if pos is not None:
-                if len(pos)!=2 or any(not 0<=finite(v)<=1 for v in pos): raise ValueError('Invalid pin position')
-                q['parts'][ref]['pins'][pin]=pos
-    for e in p['connections']: add_connection(q,**e)
-    for m in p['measurements']: add_measurement(q,**m)
-    for key in ('images','notes','ai_reviews'): q[key]=p.get(key,q[key])
-    for side,path in q['images'].items():
-        if side not in ('front','back') or Path(path).name!=path: raise ValueError('Unsafe project image path')
+                if len(pos) != 2 or any(not 0 <= finite(v) <= 1 for v in pos):
+                    raise ValueError('Invalid pin position')
+                pos = [float(pos[0]), float(pos[1])]
+            part['pins'][pin] = pos
+        q['parts'][ref] = part
+    ends, pairs, ids = set(endpoints(q)), set(), set()
+    for e in p['connections']:
+        pair = frozenset((e['a'], e['b']))
+        if e['a'] == e['b'] or not pair <= ends or e['state'] not in STATES or e.get('source') not in SOURCES or not str(e['evidence']).strip() or pair in pairs or e['id'] in ids:
+            raise ValueError('Invalid connection record')
+        if e['source'] != 'manual' and e['state'] == 'electrical' and not e.get('history'):
+            raise ValueError('Unreviewed AI/imported connection marked verified')
+        pairs.add(pair); ids.add(e['id'])
+        q['connections'].append({'id': str(e['id']), 'a': e['a'], 'b': e['b'], 'state': e['state'], 'evidence': str(e['evidence']),
+                                 'source': e['source'], 'created': e.get('created'), 'history': list(e.get('history', []))})
+    for m in p['measurements']:
+        if m['a'] not in ends or m['b'] not in ends or m['a'] == m['b'] or not str(m['conditions']).strip():
+            raise ValueError('Invalid measurement record')
+        q['measurements'].append({'id': str(m['id']), 'a': m['a'], 'b': m['b'], 'mode': str(m['mode']), 'value': finite(m['value']),
+                                  'unit': str(m['unit']), 'conditions': str(m['conditions']), 'created': m.get('created')})
+    for key in ('images', 'image_meta', 'notes', 'ai_reviews', 'audit'):
+        q[key] = p.get(key, q[key])
+    for side, path in q['images'].items():
+        if side not in SIDES or not isinstance(path, str) or Path(path).name != path or path in ('', '.', '..'):
+            raise ValueError('Unsafe project image path')
+    if not isinstance(q['notes'], str) or not isinstance(q['ai_reviews'], list) or not isinstance(q['audit'], list):
+        raise ValueError('Invalid notes, reviews or audit trail')
     return q
 
-def save(p,folder):
-    folder=Path(folder); folder.mkdir(parents=True,exist_ok=True); tmp=folder/'project.tmp'; tmp.write_text(json.dumps(validate(p),indent=2,ensure_ascii=False),encoding='utf-8'); os.replace(tmp,folder/'project.json')
-def load(folder): return validate(json.loads((Path(folder)/'project.json').read_text(encoding='utf-8')))
-def export(p,folder):
-    folder=Path(folder); folder.mkdir(parents=True,exist_ok=True); nets=graph(p); lookup={a:n for n,v in nets.items() for a in v}
-    (folder/'verified-netlist.json').write_text(json.dumps({'nets':nets,'unconnected_or_unresolved':[a for a in endpoints(p) if a not in lookup]},indent=2),encoding='utf-8')
-    for name,heads,rows in [('components.csv',['ref','kind','mark','side','x','y','pins'],[[r,c['kind'],c['mark'],c['side'],c['x'],c['y'],' '.join(c['pins'])] for r,c in p['parts'].items()]),('connections.csv',['a','b','state','evidence'],[[e[k] for k in ['a','b','state','evidence']] for e in p['connections']]),('measurements.csv',['a','b','mode','value','unit','conditions'],[[m[k] for k in ['a','b','mode','value','unit','conditions']] for m in p['measurements']])]:
-        with (folder/name).open('w',encoding='utf-8-sig',newline='') as f:
-            w=csv.writer(f);w.writerow(heads);w.writerows([["'"+x if isinstance(x,str) and x.startswith(('=','+','-','@','\t','\r')) else x for x in row] for row in rows])
+
+# --- persistence ----------------------------------------------------------
+
+def _atomic_write(path, text):
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(prefix='.' + path.name + '.', suffix='.tmp', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def save(p, folder):
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    _atomic_write(folder / 'project.json', json.dumps(validate(p), indent=2, ensure_ascii=False))
+
+
+def load(folder):
+    path = Path(folder) / 'project.json'
+    if path.stat().st_size > MAX_PROJECT_BYTES:
+        raise ValueError('project.json is larger than the supported limit')
+    return validate(json.loads(path.read_text(encoding='utf-8')))
+
+
+def _csv_text(heads, rows):
+    import io
+    b = io.StringIO()
+    w = csv.writer(b)
+    w.writerow(heads)
+    # Neutralise spreadsheet formula injection.
+    w.writerows([["'" + x if isinstance(x, str) and x.startswith(('=', '+', '-', '@', '\t', '\r')) else x for x in row] for row in rows])
+    return '﻿' + b.getvalue()
+
+
+def export(p, folder, overwrite=False):
+    """Write verified exports atomically. Refuses to overwrite unless asked."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    existing = [n for n in EXPORT_FILES if (folder / n).exists()]
+    if existing and not overwrite:
+        raise FileExistsError('Export folder already contains ' + ', '.join(existing) + '; choose an empty folder or confirm overwrite')
+    p = validate(p)
+    nets = graph(p)
+    lookup = {a: n for n, v in nets.items() for a in v}
+    out = {}
+    out['verified-netlist.json'] = json.dumps({'schema': SCHEMA_VERSION, 'nets': nets,
+                                               'unconnected_or_unresolved': [a for a in endpoints(p) if a not in lookup],
+                                               'disclaimer': 'Verified (electrical) records only. Not a manufacturing package.'}, indent=2)
+    out['connectivity-report.json'] = json.dumps(connectivity_report(p), indent=2, ensure_ascii=False)
+    out['components.csv'] = _csv_text(['ref', 'kind', 'mark', 'side', 'x', 'y', 'pins'],
+                                      [[r, c['kind'], c['mark'], c['side'], c['x'], c['y'], ' '.join(c['pins'])] for r, c in p['parts'].items()])
+    out['connections.csv'] = _csv_text(['id', 'a', 'b', 'state', 'state_label', 'source', 'evidence'],
+                                       [[e['id'], e['a'], e['b'], e['state'], STATE_LABELS[e['state']], e['source'], e['evidence']] for e in p['connections']])
+    out['measurements.csv'] = _csv_text(['id', 'a', 'b', 'mode', 'value', 'unit', 'conditions'],
+                                        [[m[k] for k in ['id', 'a', 'b', 'mode', 'value', 'unit', 'conditions']] for m in p['measurements']])
     # A readable net-labelled drawing; generic boxes do not assert component pin functions.
-    esc=lambda x:html.escape(str(x)); y=70; body=[]
-    for r,c in p['parts'].items():
-        h=max(70,32+22*len(c['pins'])); body.append(f'<rect x="30" y="{y}" width="220" height="{h}" rx="5" fill="#e9f2ed" stroke="#24664c"/><text x="42" y="{y+19}" font-weight="bold">{esc(r)} — {esc(c["mark"] or c["kind"])}</text>')
-        for i,pin in enumerate(c['pins']):
-            py=y+37+22*i; a=f'{r}:{pin}'; n=lookup.get(a); body.append(f'<text x="50" y="{py+4}">Pin {esc(pin)}</text><path d="M250 {py} H290" stroke="{("#24664c" if n else "#b47c24")}"/><text x="300" y="{py+4}">{esc(n or "UNRESOLVED")}</text>')
-        y+=h+25
-    (folder/'schematic.svg').write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="760" height="{y+30}" viewBox="0 0 760 {y+30}"><rect width="760" height="100%" fill="white"/><g font-family="sans-serif" font-size="13" fill="#182c25"><text x="30" y="25" font-size="18" font-weight="bold">{esc(p["name"])}</text><text x="30" y="45">Verified net labels only — generic pin blocks; not manufacturing-ready.</text>{"".join(body)}</g></svg>',encoding='utf-8')
+    esc = lambda x: html.escape(str(x))
+    y, body = 70, []
+    for r, c in p['parts'].items():
+        h = max(70, 32 + 22 * len(c['pins']))
+        body.append(f'<rect x="30" y="{y}" width="220" height="{h}" rx="5" fill="#e9f2ed" stroke="#24664c"/><text x="42" y="{y+19}" font-weight="bold">{esc(r)} — {esc(c["mark"] or c["kind"])}</text>')
+        for i, pin in enumerate(c['pins']):
+            py = y + 37 + 22 * i
+            n = lookup.get(f'{r}:{pin}')
+            body.append(f'<text x="50" y="{py+4}">Pin {esc(pin)}</text><path d="M250 {py} H290" stroke="{("#24664c" if n else "#b47c24")}"/><text x="300" y="{py+4}">{esc(n or "UNRESOLVED")}</text>')
+        y += h + 25
+    out['schematic.svg'] = (f'<svg xmlns="http://www.w3.org/2000/svg" width="760" height="{y+30}" viewBox="0 0 760 {y+30}"><rect width="760" height="100%" fill="white"/>'
+                            f'<g font-family="sans-serif" font-size="13" fill="#182c25"><text x="30" y="25" font-size="18" font-weight="bold">{esc(p["name"])}</text>'
+                            f'<text x="30" y="45">Verified net labels only — generic pin blocks; not manufacturing-ready.</text>{"".join(body)}</g></svg>')
     # KiCad XML netlist exchange (not a native editable schematic).
     import xml.etree.ElementTree as ET
-    root=ET.Element('export',version='D'); comps=ET.SubElement(root,'components')
-    for r,c in p['parts'].items(): ET.SubElement(ET.SubElement(comps,'comp',ref=r),'value').text=c['mark'] or c['kind']
-    ns=ET.SubElement(root,'nets')
-    for i,(n,ls) in enumerate(nets.items(),1):
-        el=ET.SubElement(ns,'net',code=str(i),name=n)
-        for a in ls: r,pin=a.split(':',1);ET.SubElement(el,'node',ref=r,pin=pin)
-    ET.ElementTree(root).write(folder/'verified.net',encoding='utf-8',xml_declaration=True)
-    (folder/'project-snapshot.json').write_text(json.dumps(p,indent=2,ensure_ascii=False),encoding='utf-8')
+    root = ET.Element('export', version='D')
+    comps = ET.SubElement(root, 'components')
+    for r, c in p['parts'].items():
+        ET.SubElement(ET.SubElement(comps, 'comp', ref=r), 'value').text = c['mark'] or c['kind']
+    ns = ET.SubElement(root, 'nets')
+    for i, (n, ls) in enumerate(nets.items(), 1):
+        el = ET.SubElement(ns, 'net', code=str(i), name=n)
+        for a in ls:
+            r, pin = a.split(':', 1)
+            ET.SubElement(el, 'node', ref=r, pin=pin)
+    out['verified.net'] = "<?xml version='1.0' encoding='utf-8'?>\n" + ET.tostring(root, encoding='unicode')
+    out['project-snapshot.json'] = json.dumps(p, indent=2, ensure_ascii=False)
+    for name in EXPORT_FILES:
+        _atomic_write(folder / name, out[name])
     return nets

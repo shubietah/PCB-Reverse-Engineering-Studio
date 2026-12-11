@@ -8,7 +8,7 @@ from .setup import show_setup
 
 class Studio(tk.Tk):
     def __init__(self):
-        super().__init__();self.title('PCB Reverse Engineering Studio | 0.1.1 Alpha');self.geometry('1350x840');self.minsize(1000,620)
+        super().__init__();self.title('PCB Reverse Engineering Studio | 0.2.0 Alpha');self.geometry('1350x840');self.minsize(1000,620)
         self.p=core.new_project();self.folder=None;self.side=tk.StringVar(value='front');self.zoom=1.;self.photo=None;self.click_mode='part';self.dirty=False;self.busy=False
         self.protocol('WM_DELETE_WINDOW',self.close_app)
         self.style=ttk.Style(self);self.style.theme_use('clam');self.style.configure('TButton',padding=6);self.style.configure('Header.TLabel',font=('TkDefaultFont',18,'bold'),foreground='#155c42');self.style.configure('Treeview',rowheight=25)
@@ -27,8 +27,8 @@ class Studio(tk.Tk):
         cf=ttk.Frame(middle);cf.pack(fill='both',expand=True);self.canvas=tk.Canvas(cf,bg='#14251f',highlightthickness=0);xs=ttk.Scrollbar(cf,orient='horizontal',command=self.canvas.xview);ys=ttk.Scrollbar(cf,orient='vertical',command=self.canvas.yview);self.canvas.configure(xscrollcommand=xs.set,yscrollcommand=ys.set);xs.pack(side='bottom',fill='x');ys.pack(side='right',fill='y');self.canvas.pack(fill='both',expand=True);self.canvas.bind('<Button-1>',self.click);self.canvas.bind('<ButtonPress-2>',lambda e:self.canvas.scan_mark(e.x,e.y));self.canvas.bind('<B2-Motion>',lambda e:self.canvas.scan_dragto(e.x,e.y,gain=1));self.canvas.bind('<Configure>',lambda e:self.redraw())
         nb=ttk.Notebook(right);nb.pack(fill='both',expand=True);nt=ttk.Frame(nb,padding=7);mt=ttk.Frame(nb,padding=7);at=ttk.Frame(nb,padding=7);nb.add(nt,text='Nets');nb.add(mt,text='Measurements');nb.add(at,text='AI assistant')
         self.net_tree=ttk.Treeview(nt,columns=('state',),show='tree headings',height=12);self.net_tree.heading('#0',text='Connection');self.net_tree.heading('state',text='Evidence');self.net_tree.column('#0',width=190);self.net_tree.column('state',width=90);self.net_tree.pack(fill='both',expand=True)
-        for t,f in [('Add connection',self.connection),('Delete selected connection',self.delete_connection),('View verified nets',self.show_nets)]:ttk.Button(nt,text=t,command=f).pack(fill='x',pady=3)
-        ttk.Label(nt,text='Only electrically verified links merge nets.\nVisual and AI links remain candidates.',wraplength=280).pack(pady=5)
+        for t,f in [('Add connection',self.connection),('Change evidence state…',self.change_state),('Delete selected connection',self.delete_connection),('View verified nets',self.show_nets),('Connectivity report',self.show_report)]:ttk.Button(nt,text=t,command=f).pack(fill='x',pady=3)
+        ttk.Label(nt,text='Only verified (electrical) links merge nets.\nVisual, inferred and unknown records stay separate; AI links remain candidates.',wraplength=280).pack(pady=5)
         self.meas=ttk.Treeview(mt,columns=('value',),show='tree headings',height=12);self.meas.heading('#0',text='Test');self.meas.heading('value',text='Reading');self.meas.column('#0',width=180);self.meas.column('value',width=100);self.meas.pack(fill='both',expand=True);ttk.Button(mt,text='Add measurement',command=self.measure).pack(fill='x',pady=4);ttk.Button(mt,text='View conditions',command=self.show_measure).pack(fill='x')
         ttk.Label(at,text='Local Ollama model').pack(anchor='w');self.model=tk.StringVar(value='');ttk.Entry(at,textvariable=self.model).pack(fill='x',pady=3);ttk.Button(at,text='Download & configure AI',command=lambda:show_setup(self)).pack(fill='x',pady=3);ttk.Label(at,text='Question / engineering task').pack(anchor='w');self.question=tk.Text(at,height=5,wrap='word');self.question.insert('1.0','Review the components and propose the next safe verification checks.');self.question.pack(fill='x');self.include=tk.BooleanVar(value=False);ttk.Checkbutton(at,text='Include PCB photos (local only)',variable=self.include).pack(anchor='w');ttk.Button(at,text='Ask local model',command=self.ask).pack(fill='x',pady=3);ttk.Button(at,text='Export external agent task',command=self.handover).pack(fill='x',pady=3);ttk.Button(at,text='Import agent findings as notes',command=self.import_review).pack(fill='x',pady=3);self.ai_text=tk.Text(at,height=15,wrap='word');self.ai_text.pack(fill='both',expand=True);ttk.Label(at,text='AI output is never merged into verified nets automatically.',wraplength=280).pack(pady=4)
         self.status=tk.StringVar(value='Ready • no network calls unless explicitly requested');ttk.Label(self,textvariable=self.status,padding=8).pack(fill='x');self.refresh()
@@ -47,7 +47,10 @@ class Studio(tk.Tk):
         if self.busy or not self.guard():return
         f=filedialog.askdirectory(title='Open project folder');
         if f:
-            try:self.p=core.load(f);self.folder=Path(f);self.dirty=False;self.zoom=1;self.refresh()
+            try:
+                self.p=core.load(f);self.folder=Path(f);self.dirty=False;self.zoom=1;self.refresh()
+                problems=core.verify_images(self.p,self.folder)
+                if problems:messagebox.showwarning('Source image check','Annotations may not match the stored photographs:\n'+'\n'.join(problems),parent=self)
             except Exception as e:self.error(e)
     def save(self):
         if not self.folder:
@@ -66,10 +69,10 @@ class Studio(tk.Tk):
         try:
             with Image.open(f) as im:
                 if im.width*im.height>80_000_000:raise ValueError('Image exceeds 80 megapixels; use a cropped image')
-                im=ImageOps.exif_transpose(im).convert('RGB');name=self.side.get()+'-'+uuid.uuid4().hex[:8]+'.png';im.save(self.folder/name)
-            if self.side.get() in self.p['images'] and any(c['side']==self.side.get() for c in self.p['parts'].values()):
-                if not messagebox.askyesno('Replace image','Existing normalized component coordinates may be wrong on a new image. Replace anyway?',parent=self):return
-            self.p['images'][self.side.get()]=name;self.dirty=True;self.zoom=1.;self.redraw();self.save()
+                if self.side.get() in self.p['images'] and any(c['side']==self.side.get() for c in self.p['parts'].values()):
+                    if not messagebox.askyesno('Replace image','Existing normalized component coordinates may be wrong on a new image. Replace anyway?',parent=self):return
+                im=ImageOps.exif_transpose(im).convert('RGB');name=self.side.get()+'-'+uuid.uuid4().hex[:8]+'.png';im.save(self.folder/name);size=im.size
+            core.record_image(self.p,self.side.get(),self.folder,name,size[0],size[1],f);self.dirty=True;self.zoom=1.;self.redraw();self.save()
         except Exception as e:self.error(e)
     def image_path(self):
         name=self.p['images'].get(self.side.get());return self.folder/name if self.folder and name else None
@@ -121,7 +124,7 @@ class Studio(tk.Tk):
         sel=self.parts.selection();self.parts.delete(*self.parts.get_children());self.net_tree.delete(*self.net_tree.get_children());self.meas.delete(*self.meas.get_children());self.title_label.config(text=self.p['name'])
         for r,c in self.p['parts'].items():self.parts.insert('','end',iid=r,text=r,values=(c['kind'],c['mark']))
         if sel and self.parts.exists(sel[0]):self.parts.selection_set(sel[0])
-        for i,e in enumerate(self.p['connections']):self.net_tree.insert('','end',iid=str(i),text=e['a']+' ↔ '+e['b'],values=(e['state'],))
+        for e in self.p['connections']:self.net_tree.insert('','end',iid=e['id'],text=e['a']+' ↔ '+e['b'],values=(core.STATE_LABELS[e['state']]+('' if e['source']=='manual' else f" [{e['source']}]"),))
         for i,m in enumerate(self.p['measurements']):self.meas.insert('','end',iid=str(i),text=m['a']+' ↔ '+m['b'],values=(f'{m["value"]} {m["unit"]}',))
         self.redraw();self.status.set(f'{len(self.p["parts"])} components • {len(self.p["connections"])} connection records • {len(self.p["measurements"])} readings'+(' • unsaved' if self.dirty else ''))
     def delete_part(self):
@@ -129,7 +132,7 @@ class Studio(tk.Tk):
         if not s:return
         r=s[0]
         if messagebox.askyesno('Delete component','Delete component and related connections and measurements?',parent=self):
-            del self.p['parts'][r];self.p['connections']=[e for e in self.p['connections'] if not any(e[k].startswith(r+':') for k in ('a','b'))];self.p['measurements']=[e for e in self.p['measurements'] if not any(e[k].startswith(r+':') for k in ('a','b'))];self.changed()
+            core.delete_part(self.p,r);self.changed()
     def endpoint_dialog(self,title,fields,callback):
         ends=core.endpoints(self.p)
         if len(ends)<2:return self.error('Add at least two pins first')
@@ -143,8 +146,28 @@ class Studio(tk.Tk):
     def connection(self):self.endpoint_dialog('Record connection',[('Evidence state',core.STATES,'inferred'),('Evidence / conditions',None,'')],lambda a,b,s,e:core.add_connection(self.p,a,b,s,e))
     def delete_connection(self):
         s=self.net_tree.selection()
-        if s:del self.p['connections'][int(s[0])];self.changed()
-    def measure(self):self.endpoint_dialog('Record measurement',[('Mode',['continuity','resistance','diode','voltage','current','frequency'],'resistance'),('Numeric value',None,''),('Unit',None,'ohm'),('Power state / instrument / polarity',None,'Unpowered; meter: ')],lambda *a:core.add_measurement(self.p,*a))
+        if s and messagebox.askyesno('Delete connection','Delete this connection record? The audit trail keeps a note of the deletion.',parent=self):core.delete_connection(self.p,s[0]);self.changed()
+    def change_state(self):
+        s=self.net_tree.selection()
+        if not s:return self.error('Select a connection record first')
+        e=core.find_connection(self.p,s[0]);w=tk.Toplevel(self);w.title('Change evidence state');w.transient(self);w.grab_set();fr=ttk.Frame(w,padding=14);fr.pack(fill='both',expand=True)
+        ttk.Label(fr,text=f"{e['a']} ↔ {e['b']}  (currently {core.STATE_LABELS[e['state']]}, source {e['source']})").grid(row=0,column=0,columnspan=2,sticky='w')
+        st=tk.StringVar(value=e['state']);ev=tk.StringVar()
+        ttk.Label(fr,text='New state').grid(row=1,column=0,sticky='w',pady=5);ttk.Combobox(fr,textvariable=st,values=core.STATES,state='readonly',width=40).grid(row=1,column=1,pady=5)
+        ttk.Label(fr,text='Evidence for change').grid(row=2,column=0,sticky='w',pady=5);ttk.Entry(fr,textvariable=ev,width=42).grid(row=2,column=1,pady=5)
+        ttk.Label(fr,text='Verified (electrical) requires direct equivalence confirmed by measurement AND inspection/documentation.\nA continuity beep alone is not sufficient.',wraplength=460,foreground='#8a4b00').grid(row=3,column=0,columnspan=2,pady=5)
+        def commit():
+            try:
+                if st.get()=='electrical' and e['state']!='electrical' and not messagebox.askyesno('Confirm verification','Mark this link as verified electrical connectivity?',parent=w):return
+                core.set_connection_state(self.p,e['id'],st.get(),ev.get());w.destroy();self.changed()
+            except Exception as ex:self.error(ex)
+        ttk.Button(fr,text='Apply',command=commit).grid(row=4,column=1,sticky='e',pady=8)
+    def show_report(self):
+        try:r=core.connectivity_report(self.p)
+        except Exception as e:return self.error(e)
+        lines=[f"Verified nets: {len(r['verified_nets'])}"]+[f"{core.STATE_LABELS[k]}: {len(v)}" for k,v in r['candidates_and_unknowns'].items()]+[f"Unresolved endpoints: {len(r['unresolved_endpoints'])}"]
+        messagebox.showinfo('Connectivity report','\n'.join(lines),parent=self)
+    def measure(self):self.endpoint_dialog('Record measurement',[('Mode',list(core.MEASUREMENT_MODES),'resistance'),('Numeric value',None,''),('Unit',None,'ohm'),('Power state / instrument / polarity',None,'Unpowered; meter: ')],lambda *a:core.add_measurement(self.p,*a))
     def show_measure(self):
         s=self.meas.selection()
         if s:messagebox.showinfo('Measurement',json.dumps(self.p['measurements'][int(s[0])],indent=2),parent=self)
@@ -154,7 +177,12 @@ class Studio(tk.Tk):
     def export(self):
         f=filedialog.askdirectory(title='Select export folder');
         if f:
-            try:ns=core.export(self.p,f);messagebox.showinfo('Export complete',f'{len(ns)} verified nets exported. SVG, CSV, JSON and KiCad XML netlist saved.',parent=self)
+            try:
+                try:ns=core.export(self.p,f)
+                except FileExistsError as fe:
+                    if not messagebox.askyesno('Overwrite export',str(fe)+'\n\nOverwrite these files?',parent=self):return
+                    ns=core.export(self.p,f,overwrite=True)
+                messagebox.showinfo('Export complete',f'{len(ns)} verified nets exported. SVG, CSV, JSON and KiCad XML netlist saved.',parent=self)
             except Exception as e:self.error(e)
     def ocr(self):
         p=self.image_path()

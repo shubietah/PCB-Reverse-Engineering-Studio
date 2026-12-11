@@ -1,6 +1,6 @@
 # PCB Reverse Engineering Studio
 
-**Free, open-source • Windows & Linux • Offline-first • Alpha v0.1.1**
+**Free, open-source • Windows & Linux • Offline-first • Alpha v0.2.0**
 
 A desktop workbench for reconstructing electrical connectivity from actual PCB photographs, component identification and technician-verified measurements. No paid AI API or website is required. Local AI is optional, and its findings remain hypotheses until independently verified.
 
@@ -8,7 +8,9 @@ A desktop workbench for reconstructing electrical connectivity from actual PCB p
 
 - Local projects with front/back PCB image import, zoom/pan, manual component and pin annotation.
 - Optional Tesseract OCR of component crops and OpenCV visual-line candidate preview.
-- Evidence-based connections (inferred, visual, electrical, rejected), measurement log and conflict detection.
+- Evidence-based connectivity with five separate classes: **verified (electrical)**, **visual candidate**, **inferred candidate**, **unknown / inconclusive** and **rejected**. Only verified records form nets; every other class stays separate in the data model, the UI and the exports (connectivity-report.json). Endpoints with no verified link are listed as unresolved.
+- AI or imported proposals can never be created as verified. A person can reclassify a record only through an explicit dialog that requires written evidence; every change is kept in the record's history and the project audit trail.
+- Source photo SHA-256 hashes, append-only audit trail, schema migration (v1 projects open automatically), atomic saves and exports that refuse to overwrite without confirmation.
 - Verified netlist JSON, generic net-labelled SVG, CSV tables, KiCad-style XML netlist exchange and project snapshot.
 - Optional local Ollama vision-model assistant, manual external agent task export and notes import.
 - Built-in Help → Setup & Downloads with installation instructions, model configuration, official links and installed-tool checks.
@@ -63,9 +65,11 @@ Open examples/demo_board with Open project. This is a synthetic training fixture
 
     python -m unittest discover -s tests -v
 
+On Linux without a desktop session, run the GUI smoke tests with `xvfb-run -a python -m unittest discover -s tests -v`. Set `PCB_STUDIO_REQUIRE_GUI=1` to make a missing display a failure instead of a skip (CI does this).
+
 See [roadmap](docs/ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md) and [changelog](CHANGELOG.md).
 
-Previous v0.1 prototype: six core tests and Linux Xvfb GUI startup were reported passing. Windows runtime, real PCB accuracy, live Ollama inference and KiCad import have not been validated. See TEST_RESULTS.txt; the new source import and setup changes require fresh validation. CI configuration is a proposed cross-platform gate, not evidence of passing CI.
+Current test evidence is recorded in [TEST_RESULTS.txt](TEST_RESULTS.txt) and [docs/PROGRESS.md](docs/PROGRESS.md). GitHub Actions runs unit, mocked-AI and GUI smoke tests on Windows and Linux with Python 3.11 and 3.12. Real PCB accuracy, live Ollama inference and KiCad import have not been validated.
 
 ## Privacy and licensing
 

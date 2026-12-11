@@ -29,6 +29,12 @@ The custom configuration and operating protocol teach a workflow by prompting, n
 ## External agents
 Export external agent task, inspect AGENT_TASK.md and project-context.json, share only approved material and manually attach relevant photos if authorized. Import the returned text/JSON as unverified notes. Direct hosted API integration is future work.
 
+## Verify an installation
+From the source root, with the virtual environment's Python:
+python -m unittest discover -s tests -v
+On a headless Linux machine prefix the command with xvfb-run -a (package xvfb). Help → Setup & Downloads → Downloads & checks shows the Studio version, project schema, Python, Tk, Pillow, OpenCV, Tesseract, Ollama and KiCad CLI status.
+Projects created by v0.1.x (schema 1) open automatically and are upgraded to schema 2 when saved; keep a backup copy if you also use an older version.
+
 ## Troubleshooting
 If setup fails, verify Python/Tk, permissions and dependency compatibility. If the Ollama model is missing, check ollama list and the exact tag. If OCR fails, verify tesseract is on PATH. If the computer lacks GPU memory, choose a smaller model or CPU processing. Do not expose the Ollama server to the Internet.
 
