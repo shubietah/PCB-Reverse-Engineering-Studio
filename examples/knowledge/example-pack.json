@@ -1,0 +1,33 @@
+{
+  "format": "pcb-studio-knowledge-pack",
+  "version": 1,
+  "id": "example-fictional",
+  "name": "Fictional example pack (format demonstration only)",
+  "sources": [
+    {"id": "exds1", "title": "EXAMPLE-LDO100 datasheet (fictional)", "publisher": "Example Semiconductor (fictional)", "revision": "A", "licence": "CC0 – original fictional demonstration text", "reviewer": "pcb-studio maintainers", "reviewed": "2026-12-11"},
+    {"id": "exds2", "title": "EXAMPLE-LDO100 application note (fictional, deliberately conflicting)", "publisher": "Example Semiconductor (fictional)", "revision": "1", "licence": "CC0 – original fictional demonstration text"},
+    {"id": "excat", "title": "Example SMD marking catalogue (fictional)", "publisher": "Example community (fictional)", "revision": "2026-12", "licence": "CC0 – original fictional demonstration text"}
+  ],
+  "parts": [
+    {"mpn": "EXAMPLE-LDO100-33", "manufacturer": "Example Semiconductor (fictional)", "category": "linear regulator", "description": "Fictional 3.3 V LDO used to demonstrate the pack format",
+     "pinouts": [
+       {"package": "SOT-23", "source": "exds1", "page": "2", "pins": [{"pin": "1", "name": "GND"}, {"pin": "2", "name": "VOUT"}, {"pin": "3", "name": "VIN"}]},
+       {"package": "SOT-23", "source": "exds2", "page": "5", "pins": [{"pin": "1", "name": "GND"}, {"pin": "2", "name": "VIN"}, {"pin": "3", "name": "VOUT"}]},
+       {"package": "SOT-223", "source": "exds1", "page": "3", "pins": [{"pin": "1", "name": "GND"}, {"pin": "2", "name": "VOUT"}, {"pin": "3", "name": "VIN"}, {"pin": "4", "name": "VOUT", "function": "tab"}]}
+     ]},
+    {"mpn": "EXAMPLE-NPN7", "manufacturer": "Example Discretes (fictional)", "category": "BJT", "description": "Fictional NPN transistor",
+     "pinouts": [{"package": "SOT-23", "source": "excat", "page": "7", "pins": [{"pin": "1", "name": "B"}, {"pin": "2", "name": "E"}, {"pin": "3", "name": "C"}]}]},
+    {"mpn": "EXAMPLE-DIODE2", "manufacturer": "Example Discretes (fictional)", "category": "diode pair",
+     "pinouts": [{"package": "SOT-323", "source": "excat", "page": "9", "pins": [{"pin": "1", "name": "A1"}, {"pin": "2", "name": "A2"}, {"pin": "3", "name": "K"}]}]}
+  ],
+  "markings": [
+    {"code": "A1", "package": "SOT-23", "mpn": "EXAMPLE-NPN7", "manufacturer": "Example Discretes (fictional)", "source": "excat", "page": "7"},
+    {"code": "A1", "package": "SOT-323", "mpn": "EXAMPLE-DIODE2", "manufacturer": "Example Discretes (fictional)", "source": "excat", "page": "9", "note": "Same code as EXAMPLE-NPN7 in a different package"},
+    {"code": "L33", "package": "SOT-23", "mpn": "EXAMPLE-LDO100-33", "manufacturer": "Example Semiconductor (fictional)", "source": "exds1", "page": "1"},
+    {"code": "1O0", "package": "SOT-23", "mpn": "EXAMPLE-LDO100-33", "manufacturer": "Example Semiconductor (fictional)", "source": "exds1", "page": "1", "note": "Date-code variant"}
+  ],
+  "documents": [
+    {"source": "exds1", "page": "1", "text": "EXAMPLE-LDO100 is a fictional low-dropout regulator. Output 3.3 V. Marking L33. This text exists only to demonstrate citations and full-text search."},
+    {"source": "exds1", "page": "2", "text": "Pin configuration SOT-23: pin 1 GND, pin 2 VOUT, pin 3 VIN. Fictional example."}
+  ]
+}

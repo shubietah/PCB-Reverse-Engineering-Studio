@@ -1,6 +1,42 @@
 PCB Reverse Engineering Studio — test record
 ============================================
 
+## v0.4.0 Alpha (M2 identification) — 2026-12-11
+Environment: Ubuntu Linux container, Python 3.12.3, Pillow 12.3.0, OpenCV 4.14.0, pypdf 6.x, Tesseract 5.3.4, SQLite 3.45.1 (FTS5), Xvfb.
+Command: PCB_STUDIO_REQUIRE_GUI=1 xvfb-run -a python -m unittest discover -s tests -v
+Result: 58 tests, all PASS.
+
+test_detect_and_accept_proposal (test_gui_smoke.GuiSmoke.test_detect_and_accept_proposal) ... ok
+test_library_lookup_sets_candidate_only (test_gui_smoke.GuiSmoke.test_library_lookup_sets_candidate_only) ... ok
+test_candidate_then_confirm (test_knowledge.IdentificationTests.test_candidate_then_confirm) ... ok
+test_export_includes_identification (test_knowledge.IdentificationTests.test_export_includes_identification) ... ok
+test_pin_mismatch_and_guards (test_knowledge.IdentificationTests.test_pin_mismatch_and_guards) ... ok
+test_file_database_persists (test_knowledge.KnowledgeTests.test_file_database_persists) ... ok
+test_import_counts_and_duplicate_guard (test_knowledge.KnowledgeTests.test_import_counts_and_duplicate_guard) ... ok
+test_ocr_confusions_rank_below_exact (test_knowledge.KnowledgeTests.test_ocr_confusions_rank_below_exact) ... ok
+test_pinout_conflict_reported (test_knowledge.KnowledgeTests.test_pinout_conflict_reported) ... ok
+test_same_marking_different_packages_never_merged (test_knowledge.KnowledgeTests.test_same_marking_different_packages_never_merged) ... ok
+test_search_cites_page (test_knowledge.KnowledgeTests.test_search_cites_page) ... ok
+test_uncited_facts_rejected (test_knowledge.KnowledgeTests.test_uncited_facts_rejected) ... ok
+test_pdf_pages_become_searchable_documents (test_knowledge.PdfTests.test_pdf_pages_become_searchable_documents) ... ok
+test_empty_board_has_no_proposals (test_ocr_detect.DetectionTests.test_empty_board_has_no_proposals) ... ok
+test_held_out_synthetic_precision_recall (test_ocr_detect.DetectionTests.test_held_out_synthetic_precision_recall) ... ok
+test_iou_and_matching (test_ocr_detect.DetectionTests.test_iou_and_matching) ... ok
+test_blank_crop_gives_no_candidates (test_ocr_detect.OcrTests.test_blank_crop_gives_no_candidates) ... ok
+test_reads_light_on_dark_and_rotated (test_ocr_detect.OcrTests.test_reads_light_on_dark_and_rotated) ... ok
+(plus all earlier tests listed below for v0.3.0, still passing)
+
+Detection benchmark (python scripts/benchmark_detection.py) — SYNTHETIC boards only:
+- Parameters tuned on seeds 0–19 (precision 0.78, recall 0.81). Held-out seeds 1000–1039, 40 boards, 600 components:
+  precision 0.791, recall 0.828 at IoU 0.5 (IC recall 0.78, passive recall 0.85); 0.14 s per 1200×800 board.
+- Main error sources on training boards: pads/terminals proposed alone, near-misses (IoU 0.3–0.5).
+OCR: synthetic light-on-dark marking read correctly upright and rotated 90° (confidence > 70); blank crop gives no candidates.
+Knowledgebase: fictional example pack; uncited facts, missing licence, wrong pin_count rejected; same code in two packages kept apart;
+OCR-confusion variants rank below exact matches; conflicting pinout sources reported; PDF page text indexed with page citations.
+
+NOT TESTED: real PCB photos for OCR/detection accuracy, real manufacturer marking data, Tesseract on Windows (tests skip
+without it), large real knowledge packs (performance), live Ollama with references.
+
 ## v0.3.0 Alpha (M1 imaging & alignment) — 2026-12-11
 Environment: Ubuntu Linux container, Python 3.12.3, Pillow 12.3.0, OpenCV 4.14.0, NumPy 2.x, Xvfb display.
 Command: PCB_STUDIO_REQUIRE_GUI=1 xvfb-run -a python -m unittest discover -s tests -v

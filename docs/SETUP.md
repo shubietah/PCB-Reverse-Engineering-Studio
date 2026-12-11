@@ -29,14 +29,22 @@ The custom configuration and operating protocol teach a workflow by prompting, n
 ## External agents
 Export external agent task, inspect AGENT_TASK.md and project-context.json, share only approved material and manually attach relevant photos if authorized. Import the returned text/JSON as unverified notes. Direct hosted API integration is future work.
 
-## Optional vision features
-Two-photo stitching (File → Stitch two photos) and trace-candidate preview need OpenCV and NumPy from requirements-vision.txt (installed by the setup scripts). Core annotation, registration and calibration need only Pillow.
+## Optional vision and knowledge features
+Two-photo stitching (File → Stitch two photos), component detection and trace-candidate preview need OpenCV and NumPy; datasheet PDF indexing needs pypdf. All three are in requirements-vision.txt (installed by the setup scripts). Core annotation, registration, calibration and the knowledgebase need only Pillow and Python's built-in SQLite.
+
+### Marking OCR (Tesseract)
+- Linux: sudo apt install tesseract-ocr
+- Windows: install a Tesseract build (the Tesseract project links to the UB Mannheim installers: https://github.com/UB-Mannheim/tesseract/wiki). Studio also looks in C:\Program Files\Tesseract-OCR if it is not on PATH.
+Photograph markings square-on with raking light; OCR results are candidates to compare with the part.
+
+### Knowledgebase
+Stored per user (Windows %APPDATA%\PCBStudio\knowledge.sqlite, Linux ~/.local/share/pcb-studio/knowledge.sqlite). Import packs or datasheet PDFs from the Library tab. Nothing is downloaded or bundled. See docs/KNOWLEDGEBASE.md for the pack format.
 
 ## Verify an installation
 From the source root, with the virtual environment's Python:
 python -m unittest discover -s tests -v
 On a headless Linux machine prefix the command with xvfb-run -a (package xvfb). Help → Setup & Downloads → Downloads & checks shows the Studio version, project schema, Python, Tk, Pillow, OpenCV, Tesseract, Ollama and KiCad CLI status.
-Projects created by v0.1.x or v0.2.x (schema 1 or 2) open automatically and are upgraded to schema 3 when saved; keep a backup copy if you also use an older version.
+Projects created by earlier versions (schema 1–3) open automatically and are upgraded to schema 4 when saved; keep a backup copy if you also use an older version.
 
 ## Troubleshooting
 If setup fails, verify Python/Tk, permissions and dependency compatibility. If the Ollama model is missing, check ollama list and the exact tag. If OCR fails, verify tesseract is on PATH. If the computer lacks GPU memory, choose a smaller model or CPU processing. Do not expose the Ollama server to the Internet.

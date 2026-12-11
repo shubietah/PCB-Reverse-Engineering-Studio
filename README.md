@@ -1,6 +1,6 @@
 # PCB Reverse Engineering Studio
 
-**Free, open-source • Windows & Linux • Offline-first • Alpha v0.3.0**
+**Free, open-source • Windows & Linux • Offline-first • Alpha v0.4.0**
 
 A desktop workbench for reconstructing electrical connectivity from actual PCB photographs, component identification and technician-verified measurements. No paid AI API or website is required. Local AI is optional, and its findings remain hypotheses until independently verified.
 
@@ -10,7 +10,9 @@ A desktop workbench for reconstructing electrical connectivity from actual PCB p
 - Front/back registration from paired landmarks (similarity or affine, mirror detected automatically) with **quantified alignment error**: fit RMS, worst residual per landmark, and leave-one-out prediction error in pixels and millimetres. Parts on the other side are shown projected (dashed) to help locate pads and vias.
 - Scale calibration from two points a known distance apart; the other side's scale is derived through the registration. Live cursor position in px and mm.
 - Editable annotations (rename with automatic record updates, change type/marking/pins, move markers, locate pins) with undo/redo (Ctrl+Z / Ctrl+Y). Undo never erases the audit trail.
-- Optional Tesseract OCR of component crops and OpenCV visual-line candidate preview.
+- **Local engineering knowledgebase** (offline SQLite): import cited knowledge packs and datasheet PDFs you are authorized to use, look up marking codes (with package/pin-count filtering and OCR-confusion variants), view cited pinouts with source conflicts flagged, full-text datasheet search. Lookups produce candidate identifications only; confirming needs written evidence. See [docs/KNOWLEDGEBASE.md](docs/KNOWLEDGEBASE.md).
+- Marking OCR with Tesseract: several preprocessing variants and all four rotations, each reading with its confidence.
+- Component detection proposals (classical computer-vision baseline, no trained weights) that you accept or ignore; precision/recall measured on held-out synthetic boards. OpenCV visual-line candidate preview.
 - Evidence-based connectivity with five separate classes: **verified (electrical)**, **visual candidate**, **inferred candidate**, **unknown / inconclusive** and **rejected**. Only verified records form nets; every other class stays separate in the data model, the UI and the exports (connectivity-report.json). Endpoints with no verified link are listed as unresolved.
 - AI or imported proposals can never be created as verified. A person can reclassify a record only through an explicit dialog that requires written evidence; every change is kept in the record's history and the project audit trail.
 - Source photo SHA-256 hashes, append-only audit trail, schema migration (v1 projects open automatically), atomic saves and exports that refuse to overwrite without confirmation.
@@ -18,7 +20,7 @@ A desktop workbench for reconstructing electrical connectivity from actual PCB p
 - Optional local Ollama vision-model assistant, manual external agent task export and notes import.
 - Built-in Help → Setup & Downloads with installation instructions, model configuration, official links and installed-tool checks.
 
-**Limitations:** Alpha software. Registration accuracy has been measured only on the synthetic demo board so far, not on a real two-sided board. No automatic component detection, copper segmentation, multilayer reconstruction, boardview generation, native editable KiCad schematic, direct cloud AI API, trained PCB-specific model or binary installer yet. The generic SVG and XML netlist are not a validated KiCad schematic. Hidden copper cannot be recovered reliably from exterior photos. Do not use output for manufacture or safety-critical decisions without independent verification.
+**Limitations:** Alpha software. Registration accuracy has been measured only on the synthetic demo board so far, not on a real two-sided board. Component detection is a baseline measured only on synthetic boards (precision ≈0.79, recall ≈0.83 at IoU 0.5) and misses round parts. No copper segmentation, multilayer reconstruction, boardview generation, native editable KiCad schematic, direct cloud AI API, trained PCB-specific model or binary installer yet. The generic SVG and XML netlist are not a validated KiCad schematic. Hidden copper cannot be recovered reliably from exterior photos. Do not use output for manufacture or safety-critical decisions without independent verification.
 
 ## Download and install
 

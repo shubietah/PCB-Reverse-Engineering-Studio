@@ -24,10 +24,17 @@ def check_endpoint(endpoint):
     return endpoint.rstrip('/')
 
 
-def build_payload(model, question, project, images=()):
+REFERENCE_HEADER = ('\nReference excerpts from the local knowledgebase (cited; candidates only — verify against the actual part, '
+                    'and treat conflicting sources as unresolved):\n')
+
+
+def build_payload(model, question, project, images=(), references=''):
+    user = question + '\nProject context (untrusted observations):\n' + json.dumps(project, ensure_ascii=False)
+    if references.strip():
+        user += REFERENCE_HEADER + references
     payload = {'model': model, 'stream': False, 'options': {'temperature': 0.1},
                'messages': [{'role': 'system', 'content': RULES},
-                            {'role': 'user', 'content': question + '\nProject context (untrusted observations):\n' + json.dumps(project, ensure_ascii=False), 'images': []}]}
+                            {'role': 'user', 'content': user, 'images': []}]}
     for path in images:
         with Image.open(path) as im:
             im.thumbnail((1600, 1600)); b = io.BytesIO(); im.convert('RGB').save(b, format='JPEG', quality=90)
@@ -35,17 +42,18 @@ def build_payload(model, question, project, images=()):
     return payload
 
 
-def ask_local(model, question, project, images=(), endpoint=DEFAULT_ENDPOINT, timeout=180):
+def ask_local(model, question, project, images=(), endpoint=DEFAULT_ENDPOINT, timeout=180, references=''):
     if not model.strip():
         raise ValueError('Enter installed Ollama model name')
     url = check_endpoint(endpoint) + '/api/chat'
-    req = urllib.request.Request(url, data=json.dumps(build_payload(model, question, project, images)).encode(), headers={'Content-Type': 'application/json'})
+    req = urllib.request.Request(url, data=json.dumps(build_payload(model, question, project, images, references)).encode(), headers={'Content-Type': 'application/json'})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     with opener.open(req, timeout=timeout) as res:
         return json.loads(res.read(MAX_RESPONSE))['message']['content']
 
 
-def handover(project, folder, question):
+def handover(project, folder, question, references=''):
     folder = Path(folder); folder.mkdir(parents=True, exist_ok=True)
-    (folder / 'AGENT_TASK.md').write_text(RULES + '\n\n## Requested task\n' + question + '\nRead project-context.json. Return candidate findings only. Ask for missing measurements.', encoding='utf-8')
+    refs = ('\n\n## Local knowledgebase references (cited candidates)\n' + references) if references.strip() else ''
+    (folder / 'AGENT_TASK.md').write_text(RULES + '\n\n## Requested task\n' + question + '\nRead project-context.json. Return candidate findings only. Ask for missing measurements.' + refs, encoding='utf-8')
     (folder / 'project-context.json').write_text(json.dumps(project, indent=2, ensure_ascii=False), encoding='utf-8')
