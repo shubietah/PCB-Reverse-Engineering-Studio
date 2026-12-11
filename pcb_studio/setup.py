@@ -3,7 +3,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from tkinter.scrolledtext import ScrolledText
 from pathlib import Path
-import platform, sys, shutil, importlib.util, webbrowser, subprocess, threading, queue
+import platform, sys, shutil, importlib, importlib.util, webbrowser, subprocess, threading, queue
 ROOT = Path(__file__).resolve().parent.parent
 LINKS = {
     "Python downloads": "https://www.python.org/downloads/",
@@ -13,11 +13,20 @@ LINKS = {
     "KiCad downloads": "https://www.kicad.org/download/",
     "GitHub repository": "https://github.com/shubietah/PCB-Reverse-Engineering-Studio",
 }
+def _version(module):
+    try:
+        return getattr(importlib.import_module(module),'__version__','installed')
+    except Exception:
+        return 'not installed'
 def environment_report():
+    from . import __version__, core
     return "\n".join([
+        f"PCB Studio: {__version__} (project schema {core.SCHEMA_VERSION})",
         f"OS: {platform.platform()}",
         f"Python: {sys.version.split()[0]}",
         f"Python executable: {sys.executable}",
+        f"Tk: {tk.TkVersion}",
+        f"Pillow: {_version('PIL')}",
         f"Ollama executable: {shutil.which('ollama') or 'not found on PATH'}",
         f"Tesseract executable: {shutil.which('tesseract') or 'not found on PATH'}",
         f"OpenCV: {'installed' if importlib.util.find_spec('cv2') else 'not installed (optional)'}",

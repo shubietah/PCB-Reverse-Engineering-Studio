@@ -1,5 +1,40 @@
-Historical v0.1 prototype test record:
+PCB Reverse Engineering Studio — test record
+============================================
+
+## v0.2.0 Alpha (M0 gate + schema v2) — 2026-12-11
+Environment: Ubuntu Linux container, Python 3.12.3, Pillow 12.3.0, OpenCV 4.14.0 (opencv-python per requirements-vision.txt), Xvfb display.
+Command: PCB_STUDIO_REQUIRE_GUI=1 xvfb-run -a python -m unittest discover -s tests -v
+Result: 21 tests, all PASS.
+
+test_non_loopback_refused (test_ai_mock.MockOllama.test_non_loopback_refused) ... ok
+test_redirect_not_followed (test_ai_mock.MockOllama.test_redirect_not_followed) ... ok
+test_request_contains_protocol_and_project (test_ai_mock.MockOllama.test_request_contains_protocol_and_project) ... ok
+test_candidate_excluded (test_core.Tests.test_candidate_excluded) ... ok
+test_conflict (test_core.Tests.test_conflict) ... ok
+test_export (test_core.Tests.test_export) ... ok
+test_handover (test_core.Tests.test_handover) ... ok
+test_invalid (test_core.Tests.test_invalid) ... ok
+test_transitive (test_core.Tests.test_transitive) ... ok
+test_open_render_export (test_gui_smoke.GuiSmoke.test_open_render_export) ... ok
+test_setup_window_opens (test_gui_smoke.GuiSmoke.test_setup_window_opens) ... ok
+test_ai_cannot_create_verified (test_schema.SchemaTests.test_ai_cannot_create_verified) ... ok
+test_csv_formula_neutralised (test_schema.SchemaTests.test_csv_formula_neutralised) ... ok
+test_delete_part_and_connection_audited (test_schema.SchemaTests.test_delete_part_and_connection_audited) ... ok
+test_export_refuses_overwrite_and_reports_classes (test_schema.SchemaTests.test_export_refuses_overwrite_and_reports_classes) ... ok
+test_image_hash_detects_change (test_schema.SchemaTests.test_image_hash_detects_change) ... ok
+test_tampered_ai_verified_rejected_on_load (test_schema.SchemaTests.test_tampered_ai_verified_rejected_on_load) ... ok
+test_unknown_state_is_kept_separate (test_schema.SchemaTests.test_unknown_state_is_kept_separate) ... ok
+test_unknown_version_rejected (test_schema.SchemaTests.test_unknown_version_rejected) ... ok
+test_unsafe_image_path_rejected (test_schema.SchemaTests.test_unsafe_image_path_rejected) ... ok
+test_v1_demo_migrates_and_round_trips (test_schema.SchemaTests.test_v1_demo_migrates_and_round_trips) ... ok
+
+Cross-platform evidence: GitHub Actions matrix (ubuntu-latest + windows-latest, Python 3.11 + 3.12) runs the same suite
+with PCB_STUDIO_REQUIRE_GUI=1. See the Actions tab for the run on each commit; the PR description links the run.
+
+NOT TESTED: real PCB photographs and accuracy, live Ollama inference (adapter tested only against a mocked loopback server),
+Tesseract OCR end-to-end, KiCad import of verified.net, interactive mouse workflows beyond smoke level.
+
+## Historical v0.1 prototype record
 Six core tests passed (candidate exclusion, conflict, export, handover, invalid input, transitive graph).
 Linux Xvfb GUI startup, sample image render and verified export reported PASS.
-Windows runtime, actual PCB accuracy, live Ollama and KiCad import: NOT TESTED.
-v0.1.1 source import and setup screen: fresh verification pending; see GitHub CI and docs/PROGRESS.md.
+v0.1.1 main branch: GitHub Actions run 48797416968 passed core tests on ubuntu/windows × Python 3.11/3.12 (core tests only, no GUI).
