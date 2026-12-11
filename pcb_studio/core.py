@@ -40,7 +40,8 @@ UNPOWERED_ONLY = ('continuity', 'resistance', 'diode', 'capacitance')
 MAX_PROJECT_BYTES = 64 * 1024 * 1024
 MAX_AUDIT = 20000
 EXPORT_FILES = ('verified-netlist.json', 'connectivity-report.json', 'components.csv', 'connections.csv',
-                'measurements.csv', 'schematic.svg', 'verified.net', 'project-snapshot.json')
+                'measurements.csv', 'schematic.svg', 'verified.net', 'project-snapshot.json',
+                'schematic.kicad_sch', 'boardview.brd', 'erc-report.json')
 
 
 def now():
@@ -573,6 +574,67 @@ def verification_queue(p):
     return sorted(items, key=lambda i: (i['priority'], i['title']))
 
 
+SUPPLY_WORDS = ('VCC', 'VDD', 'VIN', 'VBAT', 'VBUS', 'V+', '3V3', '5V', '12V', 'VOUT', 'VREG', 'AVDD', 'DVDD', 'VSYS')
+GROUND_WORDS = ('GND', 'VSS', 'AGND', 'DGND', 'PGND', 'GROUND', 'V-')
+OHM_SCALE = {'mΩ': 1e-3, 'mohm': 1e-3, 'Ω': 1, 'ohm': 1, 'ohms': 1, 'kΩ': 1e3, 'kohm': 1e3, 'MΩ': 1e6, 'Mohm': 1e6, 'MOhm': 1e6}
+
+
+def _rail(name):
+    n = name.upper().rstrip('?')
+    if any(n == w or n.startswith(w) for w in GROUND_WORDS):
+        return 'ground'
+    if any(n == w or n.startswith(w) for w in SUPPLY_WORDS):
+        return 'supply'
+    return None
+
+
+def erc(p):
+    """Engineering rule checks on the reconstruction. Returns [{severity, code, message, items}]."""
+    out = []
+    try:
+        nets = graph(p)
+    except ValueError as e:
+        return [{'severity': 'error', 'code': 'contradiction', 'message': str(e), 'items': []}]
+    for n, members in nets.items():
+        rails = {}
+        for a in members:
+            ref, pin = a.split(':', 1)
+            c = p['parts'][ref]; label = pin_label(c, pin)
+            r = _rail(label) if label else None
+            if r:
+                rails.setdefault(r, []).append(f'{a}={label}')
+        if 'ground' in rails and 'supply' in rails:
+            confirmed = not any(x.endswith('?') for v in rails.values() for x in v)
+            out.append({'severity': 'error' if confirmed else 'warning', 'code': 'supply_to_ground',
+                        'message': f'{n} joins ground and supply pins: possible short, wrong pinout or wrong identification', 'items': rails['ground'] + rails['supply']})
+        refs = [a.split(':', 1)[0] for a in members]
+        for ref in sorted({r for r in refs if refs.count(r) > 1}):
+            out.append({'severity': 'warning', 'code': 'part_pins_joined', 'message': f'{n} connects several pins of {ref} (legitimate for some parts; check)',
+                        'items': [a for a in members if a.startswith(ref + ':')]})
+    meas = {m['id']: m for m in p['measurements']}
+    for e in p['connections']:
+        if e['state'] != 'electrical':
+            continue
+        for h in e.get('history', []):
+            for mid in h.get('measurements', []):
+                m = meas.get(mid)
+                if m and m['mode'] == 'resistance':
+                    ohms = m['value'] * OHM_SCALE.get(m['unit'].strip(), 1)
+                    if ohms > 5:
+                        out.append({'severity': 'warning', 'code': 'high_resistance_verified', 'items': [e['a'], e['b']],
+                                    'message': f"Verified link {e['a']}-{e['b']} is supported by a {m['value']} {m['unit']} reading; direct copper is usually well under 1 ohm"})
+    verified = {a for v in nets.values() for a in v}
+    for ref, c in p['parts'].items():
+        ident = c.get('identification') or {}
+        loose = [f'{ref}:{pin}' for pin in c['pins'] if f'{ref}:{pin}' not in verified]
+        if ident.get('status') == 'confirmed' and loose:
+            out.append({'severity': 'info', 'code': 'unresolved_pins', 'message': f'{ref} ({ident["mpn"]}) has unresolved pins', 'items': loose})
+        if ident.get('status') == 'candidate':
+            out.append({'severity': 'info', 'code': 'unconfirmed_identity', 'message': f'{ref} identification {ident["mpn"]} is a candidate', 'items': [ref]})
+    order = {'error': 0, 'warning': 1, 'info': 2}
+    return sorted(out, key=lambda i: order[i['severity']])
+
+
 def connectivity_report(p):
     """Every connection record grouped by evidence class, plus unresolved endpoints."""
     nets = graph(p)
@@ -793,6 +855,10 @@ def export(p, folder, overwrite=False):
             ET.SubElement(el, 'node', ref=r, pin=pin)
     out['verified.net'] = "<?xml version='1.0' encoding='utf-8'?>\n" + ET.tostring(root, encoding='unicode')
     out['project-snapshot.json'] = json.dumps(p, indent=2, ensure_ascii=False)
+    from . import kicad_sch, boardview
+    out['schematic.kicad_sch'] = kicad_sch.schematic(p, project_name='schematic')[0]
+    out['boardview.brd'] = boardview.export_brd(p)[0]
+    out['erc-report.json'] = json.dumps(erc(p), indent=2, ensure_ascii=False)
     for name in EXPORT_FILES:
         _atomic_write(folder / name, out[name])
     return nets

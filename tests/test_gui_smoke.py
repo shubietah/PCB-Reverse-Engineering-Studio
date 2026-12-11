@@ -134,6 +134,27 @@ class GuiSmoke(unittest.TestCase):
         truth = {frozenset(x) for g in t['visible_nets'] for x in __import__('itertools').combinations(g, 2)}
         self.assertTrue(all(frozenset((e['a'], e['b'])) in truth for e in added))
 
+    def test_erc_boardview_compare_and_kicad_check(self):
+        from pcb_studio import core, boardview, kicad_sch
+        from tkinter import filedialog, messagebox
+        s = self.s
+        s.show_erc(); s.update()
+        brd = Path(self.tmp.name) / 'demo.brd'; brd.write_text(boardview.export_brd(s.p)[0], encoding='utf-8')
+        seen = []
+        orig = filedialog.askopenfilename, messagebox.showinfo, messagebox.showerror
+        filedialog.askopenfilename = lambda **k: str(brd)
+        messagebox.showinfo = messagebox.showerror = lambda *a, **k: seen.append(a)
+        try:
+            s.compare_brd()
+            self.assertEqual(s.p['audit'][-1]['action'], 'compare_boardview')
+            self.assertIn('false_joins=0', s.p['audit'][-1]['detail'])
+            if kicad_sch.kicad_cli():
+                s.kicad_check()
+                self.assertEqual(s.p['audit'][-1]['action'], 'kicad_round_trip')
+                self.assertIn('equal', s.p['audit'][-1]['detail']); self.assertNotIn('DIFFERENT', s.p['audit'][-1]['detail'])
+        finally:
+            filedialog.askopenfilename, messagebox.showinfo, messagebox.showerror = orig
+
     def test_setup_window_opens(self):
         import tkinter as tk
         from pcb_studio.setup import show_setup

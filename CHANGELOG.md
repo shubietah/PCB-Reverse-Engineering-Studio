@@ -1,4 +1,11 @@
 # Changelog
+## 0.6.0 Alpha — M4 schematic, ERC and boardview
+- Native editable KiCad 7+ schematic export (schematic.kicad_sch) from VERIFIED nets only: generic per-component symbols, net labels, unresolved pins left unconnected, unverified records listed on the sheet, deterministic UUIDs.
+- KiCad round-trip check (kicad-cli netlist export compared with the verified graph); kicad-cli found on PATH or in the default Windows install folder.
+- Engineering rule check (erc-report.json and Nets → ERC): supply-to-ground, joined pins of one part, high-resistance verified links, unresolved pins, unconfirmed identities.
+- Boardview export (boardview.brd, text BRD for OpenBoardView) and import for comparison; unresolved pins get unique UNRESOLVED_ nets.
+- Selecting a connection highlights its verified net on the photo. Fix: "MΩ" readings were scaled as kΩ.
+- Setup & Downloads detects KiCad (kicad-cli version); CI installs KiCad on Linux and enforces the round-trip gate.
 ## 0.5.0 Alpha — M3 verification
 - Schema v5: measurement power state, instrument, source and raw import data; resistance/continuity/diode/capacitance refused on a powered board; only unpowered readings can support verification; linked readings recorded in state history.
 - Verify tab: prioritized queue (contradictions, visual, unknown, inferred, unresolved pins) with safe next checks.

@@ -12,6 +12,7 @@ LINKS = {
     "Tesseract installation": "https://tesseract-ocr.github.io/tessdoc/Installation.html",
     "Tesseract for Windows (UB Mannheim builds)": "https://github.com/UB-Mannheim/tesseract/wiki",
     "KiCad downloads": "https://www.kicad.org/download/",
+    "OpenBoardView (boardview viewer)": "https://github.com/OpenBoardView/OpenBoardView/releases",
     "GitHub repository": "https://github.com/shubietah/PCB-Reverse-Engineering-Studio",
 }
 def _version(module):
@@ -19,6 +20,18 @@ def _version(module):
         return getattr(importlib.import_module(module),'__version__','installed')
     except Exception:
         return 'not installed'
+def _kicad():
+    from .kicad_sch import kicad_cli
+    exe = kicad_cli()
+    if not exe:
+        return 'not found (optional: KiCad round-trip check; schematic export works without it)'
+    try:
+        v = subprocess.run([exe, 'version'], capture_output=True, text=True, timeout=20).stdout.strip()
+    except Exception:
+        v = 'version unknown'
+    return f'{exe} ({v})'
+
+
 def _tesseract():
     from .ocr import find_tesseract
     return find_tesseract() or 'not found (optional: marking OCR)'
@@ -50,7 +63,7 @@ def environment_report():
         f"OpenCV: {'installed' if importlib.util.find_spec('cv2') else 'not installed (optional: stitching, detection)'}",
         f"pypdf: {'installed' if importlib.util.find_spec('pypdf') else 'not installed (optional: datasheet PDF indexing)'}",
         f"Knowledgebase: {_kb_status()}",
-        f"KiCad CLI: {shutil.which('kicad-cli') or 'not found on PATH (optional)'}",
+        f"KiCad CLI: {_kicad()}",
     ])
 def show_setup(parent):
     w=tk.Toplevel(parent); w.title("Setup & Downloads"); w.geometry("850x690"); w.minsize(600,450)
