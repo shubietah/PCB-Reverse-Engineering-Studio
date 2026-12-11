@@ -22,7 +22,7 @@ from pathlib import Path
 from collections import defaultdict
 from . import geometry
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 STATES = ('inferred', 'visual', 'electrical', 'unknown', 'rejected')
 STATE_LABELS = {
     'electrical': 'verified (electrical)',
@@ -88,9 +88,80 @@ def add_part(p, ref, kind, mark, side, x, y, pins):
     ref, pins, x, y = _check_part(ref, side, x, y, pins)
     if ref in p['parts']:
         raise ValueError('Unique reference required, e.g. U1')
-    p['parts'][ref] = {'kind': str(kind), 'mark': str(mark), 'side': side, 'x': x, 'y': y, 'pins': {v: None for v in pins}}
+    p['parts'][ref] = _blank_part(kind, mark, side, x, y, pins)
     log(p, 'add_part', f'{ref} {kind} {mark!r} {side} pins={",".join(pins)}')
     return ref
+
+
+def _blank_part(kind, mark, side, x, y, pins):
+    return {'kind': str(kind), 'mark': str(mark), 'side': side, 'x': x, 'y': y, 'pins': {v: None for v in pins},
+            'package': '', 'identification': None, 'pin_names': {}, 'bbox': None}
+
+
+def set_bbox(p, ref, bbox, origin='manual'):
+    """Store a component outline [x0, y0, x1, y1] (normalised). origin records who proposed it."""
+    b = [finite(v) for v in bbox]
+    if len(b) != 4 or not all(0 <= v <= 1 for v in b) or b[0] >= b[2] or b[1] >= b[3]:
+        raise ValueError('Invalid component outline')
+    p['parts'][ref]['bbox'] = b
+    log(p, 'set_bbox', f'{ref} {b} ({origin})')
+
+
+ID_SOURCES = ('manual', 'knowledgebase', 'ocr', 'ai')
+
+
+def set_identification(p, ref, mpn, manufacturer='', package='', citations=(), source='manual', note=''):
+    """Record a CANDIDATE part identity with its citations. Never confirmed automatically."""
+    if ref not in p['parts']:
+        raise ValueError('Unknown component')
+    if not str(mpn).strip() or source not in ID_SOURCES:
+        raise ValueError('MPN and a valid source are required')
+    p['parts'][ref]['identification'] = {'mpn': str(mpn).strip(), 'manufacturer': str(manufacturer), 'package': str(package),
+                                         'status': 'candidate', 'source': source, 'citations': list(citations), 'note': str(note),
+                                         'evidence': '', 'time': now()}
+    if package and not p['parts'][ref]['package']:
+        p['parts'][ref]['package'] = str(package)
+    log(p, 'set_identification', f'{ref} candidate {mpn} {package} ({source})')
+
+
+def confirm_identification(p, ref, evidence):
+    ident = p['parts'].get(ref, {}).get('identification')
+    if not ident:
+        raise ValueError('No candidate identification to confirm')
+    if not str(evidence).strip():
+        raise ValueError('Describe the evidence (e.g. full marking + package + logo matched datasheet, or measured part)')
+    ident['status'] = 'confirmed'; ident['evidence'] = str(evidence); ident['time'] = now()
+    log(p, 'confirm_identification', f'{ref} {ident["mpn"]}: {evidence}')
+
+
+def clear_identification(p, ref):
+    p['parts'][ref]['identification'] = None
+    p['parts'][ref]['pin_names'] = {}
+    log(p, 'clear_identification', ref)
+
+
+def apply_pin_names(p, ref, pins, citation=None):
+    """Attach pin names from a cited pinout table. Pin numbers must match exactly.
+
+    Names inherit the identification status: they remain 'candidate' until the
+    identification is confirmed. They never create connections."""
+    c = p['parts'].get(ref)
+    if not c or not c['identification']:
+        raise ValueError('Set a candidate identification first')
+    table = {str(x['pin']): str(x['name']) for x in pins}
+    if set(table) != set(c['pins']):
+        raise ValueError(f'Pin numbers differ: component has {sorted(c["pins"])}, pinout has {sorted(table)}')
+    c['pin_names'] = {pin: {'name': name, 'citation': citation} for pin, name in table.items()}
+    log(p, 'apply_pin_names', f'{ref} ' + ', '.join(f'{k}={v}' for k, v in table.items()))
+
+
+def pin_label(c, pin):
+    """Pin name for display: '?' suffix while the identity is unconfirmed."""
+    n = c.get('pin_names', {}).get(pin)
+    if not n:
+        return ''
+    confirmed = (c.get('identification') or {}).get('status') == 'confirmed'
+    return n['name'] + ('' if confirmed else '?')
 
 
 def delete_part(p, ref):
@@ -111,7 +182,7 @@ def _rewrite_ref(rec, old, new):
             rec[k] = f'{new}:{pin}'
 
 
-def edit_part(p, ref, kind=None, mark=None, new_ref=None, pins=None):
+def edit_part(p, ref, kind=None, mark=None, new_ref=None, pins=None, package=None):
     """Edit component attributes. Pins may be added or renamed only if the
     removed pins carry no connection or measurement records."""
     if ref not in p['parts']:
@@ -125,8 +196,13 @@ def edit_part(p, ref, kind=None, mark=None, new_ref=None, pins=None):
         busy = sorted(f'{ref}:{x}' for x in removed if f'{ref}:{x}' in used)
         if busy:
             raise ValueError('Delete the records that use these pins first: ' + ', '.join(busy))
+        if list(c['pins']) != pins and c.get('pin_names'):
+            c['pin_names'] = {}
+            changes.append('pin names cleared')
         c['pins'] = {v: c['pins'].get(v) for v in pins}
         changes.append('pins=' + ','.join(pins))
+    if package is not None and package != c.get('package', ''):
+        changes.append(f'package {c.get("package", "")!r}->{package!r}'); c['package'] = str(package)
     if kind is not None and kind != c['kind']:
         changes.append(f'kind {c["kind"]!r}->{kind!r}'); c['kind'] = str(kind)
     if mark is not None and mark != c['mark']:
@@ -460,6 +536,11 @@ def migrate(data):
         data.setdefault('view', {s: {'rotation': 0, 'mirror': False} for s in SIDES})
         data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 2 -> 3'})
         data['version'] = v = 3
+    if v == 3:
+        for c in data.get('parts', {}).values():
+            c.setdefault('package', ''); c.setdefault('identification', None); c.setdefault('pin_names', {}); c.setdefault('bbox', None)
+        data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 3 -> 4'})
+        data['version'] = v = 4
     if v != SCHEMA_VERSION:
         raise ValueError(f'Unsupported project version: {v!r}')
     return data
@@ -472,13 +553,30 @@ def validate(p):
         r, pins, x, y = _check_part(ref, c['side'], c['x'], c['y'], list(c['pins']))
         if r != ref or ref in q['parts']:
             raise ValueError('Invalid component reference')
-        part = {'kind': str(c['kind']), 'mark': str(c['mark']), 'side': c['side'], 'x': x, 'y': y, 'pins': {}}
+        part = _blank_part(c['kind'], c['mark'], c['side'], x, y, [])
+        part['package'] = str(c.get('package', ''))
+        ident = c.get('identification')
+        if ident is not None:
+            if not str(ident.get('mpn', '')).strip() or ident.get('status') not in ('candidate', 'confirmed') or ident.get('source') not in ID_SOURCES:
+                raise ValueError('Invalid identification')
+            if ident['status'] == 'confirmed' and not str(ident.get('evidence', '')).strip():
+                raise ValueError('Confirmed identification without evidence')
+            part['identification'] = dict(ident)
+        if c.get('bbox') is not None:
+            b = [finite(v) for v in c['bbox']]
+            if len(b) != 4 or not all(0 <= v <= 1 for v in b):
+                raise ValueError('Invalid component outline')
+            part['bbox'] = b
         for pin, pos in c['pins'].items():
             if pos is not None:
                 if len(pos) != 2 or any(not 0 <= finite(v) <= 1 for v in pos):
                     raise ValueError('Invalid pin position')
                 pos = [float(pos[0]), float(pos[1])]
             part['pins'][pin] = pos
+        names = c.get('pin_names') or {}
+        if set(names) - set(part['pins']):
+            raise ValueError('Pin names refer to unknown pins')
+        part['pin_names'] = {k: {'name': str(v['name']), 'citation': v.get('citation')} for k, v in names.items()}
         q['parts'][ref] = part
     ends, pairs, ids = set(endpoints(q)), set(), set()
     for e in p['connections']:
@@ -578,8 +676,10 @@ def export(p, folder, overwrite=False):
                                                'unconnected_or_unresolved': [a for a in endpoints(p) if a not in lookup],
                                                'disclaimer': 'Verified (electrical) records only. Not a manufacturing package.'}, indent=2)
     out['connectivity-report.json'] = json.dumps(connectivity_report(p), indent=2, ensure_ascii=False)
-    out['components.csv'] = _csv_text(['ref', 'kind', 'mark', 'side', 'x', 'y', 'pins'],
-                                      [[r, c['kind'], c['mark'], c['side'], c['x'], c['y'], ' '.join(c['pins'])] for r, c in p['parts'].items()])
+    ident = lambda c, k: (c['identification'] or {}).get(k, '')
+    out['components.csv'] = _csv_text(['ref', 'kind', 'mark', 'package', 'mpn_candidate', 'identification_status', 'side', 'x', 'y', 'pins', 'pin_names'],
+                                      [[r, c['kind'], c['mark'], c['package'], ident(c, 'mpn'), ident(c, 'status') or 'unidentified', c['side'], c['x'], c['y'],
+                                        ' '.join(c['pins']), ' '.join(f'{k}={pin_label(c, k)}' for k in c['pins'] if pin_label(c, k))] for r, c in p['parts'].items()])
     out['connections.csv'] = _csv_text(['id', 'a', 'b', 'state', 'state_label', 'source', 'evidence'],
                                        [[e['id'], e['a'], e['b'], e['state'], STATE_LABELS[e['state']], e['source'], e['evidence']] for e in p['connections']])
     out['measurements.csv'] = _csv_text(['id', 'a', 'b', 'mode', 'value', 'unit', 'conditions'],
@@ -593,7 +693,8 @@ def export(p, folder, overwrite=False):
         for i, pin in enumerate(c['pins']):
             py = y + 37 + 22 * i
             n = lookup.get(f'{r}:{pin}')
-            body.append(f'<text x="50" y="{py+4}">Pin {esc(pin)}</text><path d="M250 {py} H290" stroke="{("#24664c" if n else "#b47c24")}"/><text x="300" y="{py+4}">{esc(n or "UNRESOLVED")}</text>')
+            nm = pin_label(c, pin)
+            body.append(f'<text x="50" y="{py+4}">Pin {esc(pin)}{(" " + esc(nm)) if nm else ""}</text><path d="M250 {py} H290" stroke="{("#24664c" if n else "#b47c24")}"/><text x="300" y="{py+4}">{esc(n or "UNRESOLVED")}</text>')
         y += h + 25
     out['schematic.svg'] = (f'<svg xmlns="http://www.w3.org/2000/svg" width="760" height="{y+30}" viewBox="0 0 760 {y+30}"><rect width="760" height="100%" fill="white"/>'
                             f'<g font-family="sans-serif" font-size="13" fill="#182c25"><text x="30" y="25" font-size="18" font-weight="bold">{esc(p["name"])}</text>'
@@ -603,7 +704,10 @@ def export(p, folder, overwrite=False):
     root = ET.Element('export', version='D')
     comps = ET.SubElement(root, 'components')
     for r, c in p['parts'].items():
-        ET.SubElement(ET.SubElement(comps, 'comp', ref=r), 'value').text = c['mark'] or c['kind']
+        comp = ET.SubElement(comps, 'comp', ref=r)
+        ET.SubElement(comp, 'value').text = c['mark'] or c['kind']
+        if c['package']:
+            ET.SubElement(comp, 'footprint').text = c['package']
     ns = ET.SubElement(root, 'nets')
     for i, (n, ls) in enumerate(nets.items(), 1):
         el = ET.SubElement(ns, 'net', code=str(i), name=n)

@@ -2,10 +2,12 @@
 ## Level 1 — supplied
 The operating protocol accompanies each AI request and the Modelfile defines a reusable role. This is prompt conditioning, not fine-tuning. Test actual compliance.
 ## Level 2 — local retrieval
+**Status (v0.4.0):** implemented as pcb_studio/knowledge.py (SQLite + FTS5, cited packs, marking/package filters before fuzzy OCR variants, conflict reporting) and wired into local AI prompts and agent handover. Reviewer workflow and semantic (embedding) similarity are future work.
 Build SQLite/FTS of authorized datasheets, markings, pinouts, footprints, verified circuits, repair guides and measurements. Preserve source, licence, revision, package, page, SHA-256 and reviewer. Filter exact MPN/package/revision before semantic similarity. Preserve contradictions and unknowns. Never treat AI predictions as ground truth.
 ## Level 3 — supervised examples
 Collect own/open-licence calibrated front/back board photos paired with actual CAD/netlists. Annotate component boxes, pin anchors, pin 1, packages, trace masks, vias, matched sides and exact verified net IDs. Include silkscreen/reflection negatives, isolated neighboring pads, crossings, hidden layers, unmarked passives and low-resistance paths through components. Split by board family, not random crops, to avoid leakage. Pilot 30 simple boards; expand toward 200+ diverse boards if measured coverage warrants.
 ## Level 4 — local vision models
+**Status (v0.4.0):** a classical detection baseline (pcb_studio/detect.py) and a synthetic benchmark (scripts/benchmark_detection.py; tuning seeds 0–19, held-out seeds 1000–1039) define the proposal format and the metric that trained detectors must beat.
 Separate component/pad/via detection, OCR, exposed trace segmentation and registration models. Use licensed tools, train with PyTorch if appropriate, export ONNX, benchmark CPU and available accelerators. Pixel segmentation cannot recover concealed copper. Report precision/recall/mAP, IoU, false joins, abstention and speed.
 ## Level 5 — optional language model fine-tuning
 Compare base model + prompts + retrieval with LoRA/QLoRA on held-out board families. Use expert-reviewed instruction/response examples, counterexamples, uncertainties and safe next-test selection. Version datasets and weights, preserve licences, record compute. Do not tune to memorize datasheets or promote AI proposals automatically.

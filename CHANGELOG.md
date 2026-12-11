@@ -1,4 +1,10 @@
 # Changelog
+## 0.4.0 Alpha — M2 identification
+- Offline knowledgebase: cited knowledge packs, datasheet PDF indexing, marking lookup with package/pin filters and OCR-confusion variants, cited pinouts with conflict detection, full-text search; references included in local AI prompts and agent handover.
+- Schema v4: package, outline (bbox), candidate/confirmed identification with citations, pin names (shown with "?" until confirmed).
+- Tesseract OCR pipeline with preprocessing variants, rotations and confidences; finds Tesseract in the default Windows install folder.
+- Component detection proposals (classical baseline) with accept/ignore workflow; synthetic held-out benchmark script.
+- Library tab, detection panel, pin names on canvas, Setup & Downloads shows Tesseract, pypdf and knowledgebase status.
 ## 0.3.0 Alpha — M1 board imaging and alignment
 - Schema v3: landmarks, per-side calibration, registration and view settings (v1/v2 projects migrate automatically).
 - Front/back registration (similarity/affine, auto mirror) with fit RMS, max and leave-one-out error in px and mm; per-landmark residuals; projected display of other-side parts.

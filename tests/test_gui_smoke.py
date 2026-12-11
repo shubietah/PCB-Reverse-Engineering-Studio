@@ -16,13 +16,16 @@ class GuiSmoke(unittest.TestCase):
     def setUp(self):
         from pcb_studio.app import Studio
         self.tmp = tempfile.TemporaryDirectory()
+        os.environ['PCB_STUDIO_KB'] = str(Path(self.tmp.name) / 'kb.sqlite')
         self.folder = Path(self.tmp.name) / 'demo'
         shutil.copytree(ROOT / 'examples' / 'demo_board', self.folder)
         self.s = Studio(); self.s.geometry('1200x800'); self.s.update()
         self.s.open(str(self.folder)); self.s.update()
 
     def tearDown(self):
+        if self.s.kb: self.s.kb.close()
         self.s.dirty = False; self.s.destroy(); self.tmp.cleanup()
+        os.environ.pop('PCB_STUDIO_KB', None)
 
     def overlay_texts(self):
         c = self.s.canvas
@@ -58,6 +61,30 @@ class GuiSmoke(unittest.TestCase):
         self.assertEqual(s.p['parts']['U1']['x'], 0.7)
         s.undo(); self.assertNotEqual(s.p['parts']['U1']['x'], 0.7)
         s.redo(); self.assertEqual(s.p['parts']['U1']['x'], 0.7)
+
+    def test_library_lookup_sets_candidate_only(self):
+        s = self.s
+        s.get_kb().import_pack(ROOT / 'examples' / 'knowledge' / 'example-pack.json')
+        s.parts.selection_set('U1'); s.update()
+        s.lib_mark.set('L33'); s.lib_pkg.set('SOT-23'); s.kb_lookup()
+        self.assertEqual(s.p['parts']['U1']['package'], 'SOT-23')
+        self.assertEqual(s.lib_tree.item('0', 'text'), 'EXAMPLE-LDO100-33')
+        s.lib_tree.selection_set('0'); s.kb_set_candidate()
+        ident = s.p['parts']['U1']['identification']
+        self.assertEqual((ident['mpn'], ident['status'], ident['source']), ('EXAMPLE-LDO100-33', 'candidate', 'knowledgebase'))
+        self.assertIn('EXAMPLE-LDO100-33', s.kb_references())
+        self.assertEqual(len(s.p['connections']), 4)
+
+    def test_detect_and_accept_proposal(self):
+        s = self.s
+        s.detect_components(); s.update()
+        self.assertGreaterEqual(len(s.proposals), 1)
+        answers = iter(['Q9', 'unknown', '1,2,3'])
+        s.askstr = lambda *a, **k: next(answers)
+        s.prop_list.selection_set(0); s.accept_proposal()
+        self.assertIn('Q9', s.p['parts'])
+        self.assertIsNotNone(s.p['parts']['Q9']['bbox'])
+        self.assertIn('classical-baseline', s.p['audit'][-1]['detail'])
 
     def test_setup_window_opens(self):
         import tkinter as tk

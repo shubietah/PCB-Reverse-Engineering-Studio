@@ -4,7 +4,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 import uuid, threading, json
 from PIL import Image, ImageTk, ImageOps
-from . import core, ai, geometry, __version__
+from . import core, ai, geometry, knowledge, __version__
 from .history import History
 from .setup import show_setup
 
@@ -27,7 +27,7 @@ class Studio(tk.Tk):
         self.p = core.new_project(); self.folder = None; self.side = tk.StringVar(value='front')
         self.zoom = 1.0; self.photo = None; self.click_mode = 'part'; self.dirty = False; self.busy = False
         self.history = History(); self._img_cache = (None, None); self._calib_first = None; self._render_pending = False
-        self.iw = self.ih = 0; self.s = 1.0
+        self.iw = self.ih = 0; self.s = 1.0; self.kb = None; self.proposals = []; self.lookup_results = []
         self.protocol('WM_DELETE_WINDOW', self.close_app)
         st = ttk.Style(self); st.theme_use('clam'); st.configure('TButton', padding=5)
         st.configure('Header.TLabel', font=('TkDefaultFont', 18, 'bold'), foreground='#155c42'); st.configure('Treeview', rowheight=24)
@@ -42,7 +42,7 @@ class Studio(tk.Tk):
     def _initial_sashes(self):
         try:
             w = self.pan.winfo_width()
-            if w > 900: self.pan.sashpos(0, 270); self.pan.sashpos(1, w - 380)
+            if w > 900: self.pan.sashpos(0, 270); self.pan.sashpos(1, w - 440)
         except tk.TclError:
             pass
 
@@ -87,15 +87,22 @@ class Studio(tk.Tk):
         pan.add(left, weight=1); pan.add(middle, weight=4); pan.add(right, weight=2)
         ttk.Label(left, text='PROJECT / COMPONENTS', font=('TkDefaultFont', 11, 'bold')).pack(anchor='w', pady=4)
         self.title_label = ttk.Label(left, text='Untitled'); self.title_label.pack(anchor='w')
-        self.parts = ttk.Treeview(left, columns=('side', 'kind', 'mark'), show='tree headings', selectmode='browse', height=14)
+        self.parts = ttk.Treeview(left, columns=('side', 'kind', 'mark'), show='tree headings', selectmode='browse', height=8)
         for c, t, w in [('#0', 'Ref', 55), ('side', 'Side', 45), ('kind', 'Type', 80), ('mark', 'Marking', 90)]:
             self.parts.heading(c, text=t); self.parts.column(c, width=w)
-        self.parts.pack(fill='both', expand=True); self.parts.bind('<<TreeviewSelect>>', lambda e: self.draw_overlay())
+        self.parts.pack(fill='both', expand=True); self.parts.bind('<<TreeviewSelect>>', lambda e: (self.draw_overlay(), self.update_library_panel()))
         self.parts.bind('<Double-1>', lambda e: self.edit_part())
         for t, m in [('Add component (click image)', 'part'), ('Locate pin (click image)', 'pin'), ('Move component (click image)', 'move')]:
             ttk.Button(left, text=t, command=lambda m=m: self.set_mode(m)).pack(fill='x', pady=2)
         ttk.Button(left, text='Edit selected component…', command=self.edit_part).pack(fill='x', pady=2)
         ttk.Button(left, text='Delete selected component', command=self.delete_part).pack(fill='x', pady=2)
+        ttk.Label(left, text='DETECTION PROPOSALS', font=('TkDefaultFont', 10, 'bold')).pack(anchor='w', pady=(8, 2))
+        self.prop_list = tk.Listbox(left, height=4, exportselection=False); self.prop_list.pack(fill='x')
+        self.prop_list.bind('<<ListboxSelect>>', lambda e: self.draw_overlay())
+        row = ttk.Frame(left); row.pack(fill='x', pady=2)
+        ttk.Button(row, text='Detect', command=self.detect_components).pack(side='left', fill='x', expand=True)
+        ttk.Button(row, text='Accept…', command=self.accept_proposal).pack(side='left', fill='x', expand=True)
+        ttk.Button(row, text='Clear', command=self.clear_proposals).pack(side='left')
 
         head = ttk.Frame(middle); head.pack(fill='x')
         self.mode_label = ttk.Label(head, padding=5, foreground='#155c42'); self.mode_label.pack(side='left')
@@ -120,10 +127,10 @@ class Studio(tk.Tk):
         self.canvas.bind('<Motion>', self.motion)
 
         nb = ttk.Notebook(right); nb.pack(fill='both', expand=True)
-        tabs = {name: ttk.Frame(nb, padding=6) for name in ('Nets', 'Measurements', 'Alignment', 'AI assistant')}
+        tabs = {name: ttk.Frame(nb, padding=6) for name in ('Nets', 'Measurements', 'Alignment', 'Library', 'AI assistant')}
         for name, fr in tabs.items():
             nb.add(fr, text=name)
-        self._nets_tab(tabs['Nets']); self._meas_tab(tabs['Measurements']); self._align_tab(tabs['Alignment']); self._ai_tab(tabs['AI assistant'])
+        self._nets_tab(tabs['Nets']); self._meas_tab(tabs['Measurements']); self._align_tab(tabs['Alignment']); self._library_tab(tabs['Library']); self._ai_tab(tabs['AI assistant'])
 
     def _nets_tab(self, nt):
         self.net_tree = ttk.Treeview(nt, columns=('state',), show='tree headings', height=12)
@@ -158,6 +165,33 @@ class Studio(tk.Tk):
         ttk.Label(at, text='Use 4+ landmarks spread over the board (mounting holes, through-hole pads, vias). '
                   'Leave-one-out error predicts how far a projected point may be from its true position.', wraplength=300, foreground='#55756a').pack(anchor='w')
 
+    def _library_tab(self, lt):
+        self.kb_label = tk.StringVar(value='Knowledgebase: not opened')
+        ttk.Label(lt, textvariable=self.kb_label, wraplength=300, foreground='#55756a').pack(anchor='w')
+        row = ttk.Frame(lt); row.pack(fill='x', pady=2)
+        ttk.Button(row, text='Import pack…', command=self.kb_import).pack(side='left', fill='x', expand=True)
+        ttk.Button(row, text='Datasheet PDF…', command=self.kb_import_pdf).pack(side='left', fill='x', expand=True)
+        ttk.Button(row, text='Packs…', command=self.kb_packs).pack(side='left')
+        self.lib_part = tk.StringVar(value='Select a component'); ttk.Label(lt, textvariable=self.lib_part, font=('TkDefaultFont', 10, 'bold'), wraplength=300).pack(anchor='w', pady=(6, 2))
+        row = ttk.Frame(lt); row.pack(fill='x')
+        ttk.Label(row, text='Marking').pack(side='left'); self.lib_mark = tk.StringVar(); ttk.Entry(row, textvariable=self.lib_mark, width=10).pack(side='left', padx=2)
+        ttk.Label(row, text='Package').pack(side='left'); self.lib_pkg = tk.StringVar(); ttk.Entry(row, textvariable=self.lib_pkg, width=9).pack(side='left', padx=2)
+        row = ttk.Frame(lt); row.pack(fill='x', pady=2)
+        ttk.Button(row, text='OCR marking', command=self.ocr).pack(side='left', fill='x', expand=True)
+        ttk.Button(row, text='Look up', command=self.kb_lookup).pack(side='left', fill='x', expand=True)
+        self.lib_tree = ttk.Treeview(lt, columns=('pkg', 'match', 'src'), show='tree headings', height=6, selectmode='browse')
+        for c, t, w in [('#0', 'MPN', 110), ('pkg', 'Package', 60), ('match', 'Match', 70), ('src', 'Source', 90)]:
+            self.lib_tree.heading(c, text=t); self.lib_tree.column(c, width=w)
+        self.lib_tree.pack(fill='both', expand=True)
+        for t, f in [('Set as candidate identification', self.kb_set_candidate), ('Show pinouts / apply pin names…', self.kb_pinouts),
+                     ('Confirm identification…', self.confirm_ident), ('Clear identification', self.clear_ident)]:
+            ttk.Button(lt, text=t, command=f).pack(fill='x', pady=1)
+        row = ttk.Frame(lt); row.pack(fill='x', pady=(6, 2))
+        self.kb_query = tk.StringVar(); ttk.Entry(row, textvariable=self.kb_query).pack(side='left', fill='x', expand=True)
+        ttk.Button(row, text='Search datasheets', command=self.kb_search).pack(side='left')
+        ttk.Label(lt, text='Lookups give cited candidates only. Same marking codes are used by different parts; confirm with package, logo, circuit context and the datasheet.',
+                  wraplength=300, foreground='#55756a').pack(anchor='w')
+
     def _ai_tab(self, at):
         ttk.Label(at, text='Local Ollama model').pack(anchor='w'); self.model = tk.StringVar(value='')
         ttk.Entry(at, textvariable=self.model).pack(fill='x', pady=2)
@@ -165,6 +199,7 @@ class Studio(tk.Tk):
         ttk.Label(at, text='Question / engineering task').pack(anchor='w')
         self.question = tk.Text(at, height=5, wrap='word'); self.question.insert('1.0', 'Review the components and propose the next safe verification checks.'); self.question.pack(fill='x')
         self.include = tk.BooleanVar(value=False); ttk.Checkbutton(at, text='Include PCB photos (local only)', variable=self.include).pack(anchor='w')
+        self.include_refs = tk.BooleanVar(value=True); ttk.Checkbutton(at, text='Include cited knowledgebase references', variable=self.include_refs).pack(anchor='w')
         for t, f in [('Ask local model', self.ask), ('Export external agent task', self.handover), ('Import agent findings as notes', self.import_review)]:
             ttk.Button(at, text=t, command=f).pack(fill='x', pady=2)
         self.ai_text = tk.Text(at, height=12, wrap='word'); self.ai_text.pack(fill='both', expand=True)
@@ -375,10 +410,23 @@ class Studio(tk.Tk):
                 else:
                     if not ghost: positions[f'{r}:{pin}'] = (x, y)
                     self.canvas.create_oval(x - 3, y - 3, x + 3, y + 3, fill='' if ghost else '#ffcc66', outline='#6fd3ff' if ghost else '', tags='overlay')
-                    self.canvas.create_text(x + 5, y, text=pin, anchor='w', fill='#6fd3ff' if ghost else 'white', tags='overlay')
+                    nm = core.pin_label(c, pin)
+                    self.canvas.create_text(x + 5, y, text=pin + (f' {nm}' if nm else ''), anchor='w', fill='#6fd3ff' if ghost else 'white', tags='overlay')
         for e in self.p['connections']:
             if e['state'] != 'rejected' and e['a'] in positions and e['b'] in positions:
                 self.canvas.create_line(*positions[e['a']], *positions[e['b']], fill=STATE_COLOURS[e['state']], dash=() if e['state'] == 'electrical' else (5, 4), width=2, tags='overlay')
+        for r, c in self.p['parts'].items():
+            if c['side'] == side and c.get('bbox'):
+                b = c['bbox']; a0 = self.to_canvas(side, b[:2]); a1 = self.to_canvas(side, b[2:])
+                if a0 and a1: self.canvas.create_rectangle(*a0, *a1, outline='#71ffbb' if r in sel else '#c8b35a', tags='overlay')
+        psel = self.prop_list.curselection()
+        for i, pr in enumerate(self.proposals):
+            if pr['side'] != side: continue
+            a0 = self.to_canvas(side, pr['nbox'][:2]); a1 = self.to_canvas(side, pr['nbox'][2:])
+            if a0 and a1:
+                col = '#ff3df5' if i in psel else '#d36bd0'
+                self.canvas.create_rectangle(*a0, *a1, outline=col, dash=(4, 3), width=2 if i in psel else 1, tags='overlay')
+                self.canvas.create_text(min(a0[0], a1[0]), min(a0[1], a1[1]) - 7, text=f'P{i+1}', anchor='w', fill=col, tags='overlay')
         lsel = self.lm_tree.selection()
         for lm in self.p['landmarks']:
             if lm[side]:
@@ -482,6 +530,7 @@ class Studio(tk.Tk):
             self.lm_tree.insert('', 'end', iid=lm['id'], text=lm['label'], values=('✓' if lm['front'] else '—', '✓' if lm['back'] else '—', f'{res:.1f} px' if res is not None else ''))
         if lsel and self.lm_tree.exists(lsel[0]): self.lm_tree.selection_set(lsel[0])
         self.reg_text.set(self.registration_summary())
+        self.update_library_panel()
         self.redraw()
         self.status.set(f'{len(self.p["parts"])} components • {len(self.p["connections"])} connection records • {len(self.p["measurements"])} readings'
                         + (' • unsaved' if self.dirty else '') + (f' • undo: {self.history.undo_stack[-1][0]}' if self.history.can_undo() else ''))
@@ -611,25 +660,230 @@ class Studio(tk.Tk):
             self.error(e)
 
     # --- vision aids -------------------------------------------------------
+    def selected_part(self):
+        s = self.parts.selection(); return (s[0], self.p['parts'][s[0]]) if s else (None, None)
+
     def ocr(self):
         p = self.image_path()
         if not p: return self.error('Import photo first')
-        sel = self.parts.selection()
-        if not sel: return self.error('Select a component first; OCR uses a crop around its marker')
-        c = self.p['parts'][sel[0]]
+        r, c = self.selected_part()
+        if not r: return self.error('Select a component first; OCR uses its outline or a crop around its marker')
         if c['side'] != self.side.get(): return self.error('Select correct board side')
+        from . import ocr
         try:
-            import subprocess, tempfile
-            rad = simpledialog.askfloat('OCR', 'Crop radius as fraction of image width (0.01–0.4)', initialvalue=.04, minvalue=.01, maxvalue=.4, parent=self)
-            if rad is None: return
-            with Image.open(p) as im, tempfile.TemporaryDirectory() as td:
-                x, y = c['x'] * im.width, c['y'] * im.height; r = rad * im.width
-                crop = im.crop((max(0, int(x - r)), max(0, int(y - r)), min(im.width, int(x + r)), min(im.height, int(y + r))))
-                crop = ImageOps.autocontrast(crop.convert('L')); crop.thumbnail((1600, 1600)); fn = Path(td) / 'crop.png'; crop.save(fn)
-                out = subprocess.run(['tesseract', str(fn), 'stdout', '--psm', '6'], capture_output=True, text=True, timeout=30, check=True).stdout.strip()
-            messagebox.showinfo('OCR candidates — verify manually', out or 'No text recognized', parent=self)
+            with Image.open(p) as im:
+                if c.get('bbox'):
+                    b = c['bbox']; pad = 0.15 * max(b[2] - b[0], b[3] - b[1])
+                    box = (b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad)
+                else:
+                    rad = simpledialog.askfloat('OCR', 'Crop radius as fraction of image width (0.01–0.4)', initialvalue=.04, minvalue=.01, maxvalue=.4, parent=self)
+                    if rad is None: return
+                    ry = rad * im.width / im.height; box = (c['x'] - rad, c['y'] - ry, c['x'] + rad, c['y'] + ry)
+                crop = im.crop((max(0, int(box[0] * im.width)), max(0, int(box[1] * im.height)), min(im.width, int(box[2] * im.width)), min(im.height, int(box[3] * im.height))))
+                crop.load()
+            self.status.set('Running Tesseract on several variants…'); self.update_idletasks()
+            res = ocr.read_marking(crop)
         except Exception as e:
-            self.error('OCR requires Tesseract installed on PATH. ' + str(e))
+            return self.error(e)
+        if not res: return messagebox.showinfo('OCR', 'No text recognized. Try a sharper close-up photo with raking light.', parent=self)
+        w = tk.Toplevel(self); w.title(f'OCR candidates for {r} — verify against the part'); w.transient(self)
+        lb = tk.Listbox(w, width=60, height=min(12, len(res))); lb.pack(fill='both', expand=True, padx=8, pady=8)
+        for x in res: lb.insert('end', f"{x['text']}    ({x['confidence']:.0f}% • {x['variant']})")
+        lb.selection_set(0)
+
+        def use():
+            sel = lb.curselection()
+            if sel:
+                text = res[sel[0]]['text'].split(' / ')[0]
+                if self.mutate(f'OCR marking {r}', core.edit_part, r, None, text): self.lib_mark.set(text); w.destroy()
+        ttk.Button(w, text='Use first line as marking', command=use).pack(anchor='e', padx=8, pady=(0, 8))
+
+    # --- knowledgebase ------------------------------------------------------
+    def get_kb(self):
+        if self.kb is None:
+            self.kb = knowledge.KnowledgeBase()
+        st = self.kb.stats(); self.kb_label.set(f"Knowledgebase {self.kb.path}: {st['parts']} parts, {st['markings']} markings, {st['sources']} sources")
+        return self.kb
+
+    def update_library_panel(self):
+        r, c = self.selected_part()
+        if not r:
+            self.lib_part.set('Select a component'); return
+        ident = c.get('identification')
+        txt = f"{r}: {c['kind']}" + (f" • {ident['mpn']} ({ident['status']})" if ident else ' • unidentified')
+        self.lib_part.set(txt); self.lib_mark.set(c['mark']); self.lib_pkg.set(c.get('package', ''))
+
+    def kb_import(self):
+        f = filedialog.askopenfilename(title='Import knowledge pack (JSON)', filetypes=[('Knowledge pack', '*.json'), ('All files', '*')])
+        if not f: return
+        try:
+            kb = self.get_kb()
+            try: st = kb.import_pack(f)
+            except ValueError as e:
+                if 'already imported' not in str(e) or not messagebox.askyesno('Replace pack', str(e) + '\nReplace it?', parent=self): raise
+                st = kb.import_pack(f, replace=True)
+            self.get_kb(); messagebox.showinfo('Knowledge pack', f"Imported: {st}", parent=self)
+        except Exception as e:
+            self.error(e)
+
+    def kb_import_pdf(self):
+        f = filedialog.askopenfilename(title='Datasheet PDF you are authorized to use', filetypes=[('PDF', '*.pdf')])
+        if not f: return
+        title = self.askstr('Datasheet', 'Title (e.g. manufacturer + part + "datasheet"):', Path(f).stem)
+        if not title: return
+        licence = self.askstr('Datasheet', 'Licence / permission statement (required):', 'Personal reference copy; not redistributed')
+        if not licence: return
+        rev = self.askstr('Datasheet', 'Revision (if printed on the document):', '') or ''
+        try:
+            sid = 'ds1'; docs = knowledge.pdf_to_documents(f, sid)
+            if not docs: raise ValueError('No extractable text (scanned PDF?)')
+            pid = 'pdf-' + core.sha256_file(f)[:12]
+            pack = {'format': knowledge.PACK_FORMAT, 'version': knowledge.PACK_VERSION, 'id': pid, 'name': title,
+                    'sources': [{'id': sid, 'title': title, 'licence': licence, 'revision': rev, 'sha256': core.sha256_file(f)}], 'documents': docs}
+            st = self.get_kb().import_pack(pack, replace=True); self.get_kb()
+            messagebox.showinfo('Datasheet', f"Indexed {st['documents']} pages for full-text search. Pinouts and markings are not extracted automatically.", parent=self)
+        except Exception as e:
+            self.error(e)
+
+    def kb_packs(self):
+        try: kb = self.get_kb()
+        except Exception as e: return self.error(e)
+        w = tk.Toplevel(self); w.title('Knowledge packs'); w.transient(self)
+        lb = tk.Listbox(w, width=80, height=10); lb.pack(fill='both', expand=True, padx=8, pady=8); packs = kb.packs()
+        for pk in packs: lb.insert('end', f"{pk['id']} — {pk['name']} (imported {pk['imported']}, sha256 {pk['file_sha256'][:12]}…)")
+
+        def remove():
+            sel = lb.curselection()
+            if sel and messagebox.askyesno('Remove pack', f"Remove {packs[sel[0]]['id']} from the knowledgebase?", parent=w):
+                kb.remove_pack(packs[sel[0]]['id']); lb.delete(sel[0]); packs.pop(sel[0]); self.get_kb()
+        ttk.Button(w, text='Remove selected pack', command=remove).pack(anchor='e', padx=8, pady=(0, 8))
+
+    def kb_lookup(self):
+        r, c = self.selected_part()
+        code = self.lib_mark.get().strip()
+        if not code: return self.error('Enter or OCR a marking first')
+        if r and (self.lib_pkg.get().strip() != c.get('package', '') or code != c['mark']):
+            self.mutate(f'marking/package {r}', core.edit_part, r, None, code, None, None, self.lib_pkg.get().strip())
+            self.lib_mark.set(code)
+        try: res = self.get_kb().lookup_marking(code, self.lib_pkg.get().strip() or None, len(c['pins']) if c else None)
+        except Exception as e: return self.error(e)
+        self.lib_tree.delete(*self.lib_tree.get_children()); self.lookup_results = res['candidates'] + res['excluded']
+        for i, cand in enumerate(self.lookup_results):
+            excluded = i >= len(res['candidates'])
+            ci = cand['citation']
+            self.lib_tree.insert('', 'end', iid=str(i), text=('✗ ' if excluded else '') + cand['mpn'],
+                                 values=(cand['package'], cand['match'] + (' (pkg/pins differ)' if excluded else ''), f"{ci['title'][:30]} p.{ci['page']}"))
+        if not self.lookup_results:
+            messagebox.showinfo('Look up', 'No candidates in the local knowledgebase. Import a pack or datasheet, or record the marking as unknown.', parent=self)
+
+    def kb_set_candidate(self):
+        r, c = self.selected_part(); s = self.lib_tree.selection()
+        if not r or not s: return self.error('Select a component and a lookup result')
+        cand = self.lookup_results[int(s[0])]
+        self.mutate(f'identify {r}', core.set_identification, r, cand['mpn'], cand['manufacturer'], cand['package'], [cand['citation']], 'knowledgebase',
+                    f"marking {cand['read_as']} ({cand['match']})")
+
+    def kb_pinouts(self):
+        r, c = self.selected_part()
+        if not r or not c.get('identification'): return self.error('Set a candidate identification first')
+        ident = c['identification']
+        try: po = self.get_kb().pinouts(ident['mpn'], c.get('package') or ident.get('package') or None)
+        except Exception as e: return self.error(e)
+        if not po['tables']: return messagebox.showinfo('Pinouts', 'No cited pinout for this MPN/package in the knowledgebase.', parent=self)
+        w = tk.Toplevel(self); w.title(f"Pinouts for {ident['mpn']}"); w.transient(self)
+        txt = tk.Text(w, width=80, height=18, wrap='word'); txt.pack(fill='both', expand=True, padx=8, pady=8)
+        for i, t in enumerate(po['tables'], 1):
+            ci = t['citation']
+            txt.insert('end', f"[{i}] {t['package']} — {ci['title']} rev {ci.get('revision','')} p.{ci['page']} (licence: {ci.get('licence','')})\n    " + ', '.join(f"{x['pin']}={x['name']}" for x in t['pins']) + '\n')
+        for cf in po['conflicts']:
+            txt.insert('end', f"\n⚠ CONFLICT in {cf['package']} pins {', '.join(cf['pins'])}: {' vs '.join(cf['sources'])}. Resolve with the exact datasheet revision before using pin names.\n")
+        txt.configure(state='disabled')
+
+        def apply():
+            n = simpledialog.askinteger('Apply pin names', f'Table number (1–{len(po["tables"])}):', minvalue=1, maxvalue=len(po['tables']), parent=w)
+            if not n: return
+            if po['conflicts'] and not messagebox.askyesno('Conflicting sources', 'Sources disagree. Apply this table anyway (names stay marked as candidates)?', parent=w): return
+            t = po['tables'][n - 1]
+            if self.mutate(f'pin names {r}', core.apply_pin_names, r, t['pins'], t['citation']): w.destroy()
+        ttk.Button(w, text='Apply pin names from table…', command=apply).pack(anchor='e', padx=8, pady=(0, 8))
+
+    def confirm_ident(self):
+        r, c = self.selected_part()
+        if not r or not c.get('identification'): return self.error('Set a candidate identification first')
+        ev = self.askstr('Confirm identification', f"Evidence that {r} is {c['identification']['mpn']} (full marking, logo, package, datasheet revision, measurement…):")
+        if ev: self.mutate(f'confirm {r}', core.confirm_identification, r, ev)
+
+    def clear_ident(self):
+        r, c = self.selected_part()
+        if r and c.get('identification'): self.mutate(f'clear identification {r}', core.clear_identification, r)
+
+    def kb_search(self):
+        try: res = self.get_kb().search(self.kb_query.get())
+        except Exception as e: return self.error(e)
+        w = tk.Toplevel(self); w.title('Datasheet search'); w.transient(self)
+        txt = tk.Text(w, width=90, height=20, wrap='word'); txt.pack(fill='both', expand=True, padx=8, pady=8)
+        for x in res or [{'snippet': 'No matches.', 'citation': {'title': '', 'page': ''}}]:
+            txt.insert('end', f"{x['snippet']}\n    — {x['citation']['title']} p.{x['citation']['page']}\n\n")
+        txt.configure(state='disabled')
+
+    def kb_references(self):
+        """Cited references for identified/marked parts, for AI prompts and handover."""
+        if not self.include_refs.get(): return ''
+        try: kb = self.get_kb()
+        except Exception: return ''
+        out = []
+        for r, c in self.p['parts'].items():
+            ident = c.get('identification') or {}
+            ctx = kb.context_for(c['mark'], ident.get('mpn', ''), c.get('package') or None, len(c['pins']))
+            if ctx: out.append(f'{r}:\n{ctx}')
+        return '\n'.join(out)[:12000]
+
+    # --- detection -----------------------------------------------------------
+    def detect_components(self):
+        p = self.image_path()
+        if not p: return self.error('Import photo first')
+        try:
+            from . import detect
+            import numpy as np
+            side = self.side.get(); mm = core.mm_per_px(self.p, side)
+            with Image.open(p) as im:
+                arr = np.array(im.convert('RGB')); w, h = im.size
+            props = detect.propose_components(arr, min_size_px=(1.0 / mm) if mm else None)
+        except Exception as e:
+            return self.error(e)
+        existing = [c['bbox'] for c in self.p['parts'].values() if c['side'] == side and c.get('bbox')]
+        self.proposals = [pr for pr in self.proposals if pr['side'] != side]
+        for pr in props:
+            nb = [pr['box'][0] / w, pr['box'][1] / h, pr['box'][2] / w, pr['box'][3] / h]
+            if any(detect.iou(nb, b) > 0.5 for b in existing): continue
+            self.proposals.append(dict(pr, side=side, nbox=[min(1, max(0, v)) for v in nb]))
+        self.refresh_proposals(); self.draw_overlay()
+        self.status.set(f'{len(props)} proposals from {detect.DETECTOR_NAME} — unverified; accept only real components')
+
+    def refresh_proposals(self):
+        self.prop_list.delete(0, 'end')
+        for i, pr in enumerate(self.proposals):
+            self.prop_list.insert('end', f"P{i+1} {pr['side']} score {pr['score']:.2f}")
+
+    def clear_proposals(self): self.proposals = []; self.refresh_proposals(); self.draw_overlay()
+
+    def accept_proposal(self):
+        sel = self.prop_list.curselection()
+        if not sel: return self.error('Select a proposal first')
+        pr = self.proposals[sel[0]]
+        r = self.askstr('Component', 'Reference (e.g. U1, R12):')
+        if not r: return
+        k = self.askstr('Component', 'Type (IC, resistor, capacitor, connector...)', 'unknown')
+        if k is None: return
+        pins = self.askstr('Component', 'Pin numbers separated by commas:', '1,2')
+        if pins is None: return
+        b = pr['nbox']
+
+        def add(p):
+            ref = core.add_part(p, r, k, '', pr['side'], (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, pins.split(','))
+            core.set_bbox(p, ref, b, pr['detector']); return ref
+        if self.mutate(f'accept proposal {r}', add):
+            self.proposals.pop(sel[0]); self.refresh_proposals(); self.draw_overlay()
 
     def trace_candidates(self):
         p = self.image_path()
@@ -653,11 +907,12 @@ class Studio(tk.Tk):
         m = self.model.get().strip(); q = self.question.get('1.0', 'end').strip(); p = json.loads(json.dumps(self.p))
         imgs = [self.folder / n for n in p['images'].values()] if self.include.get() and self.folder else []
         if not m or not q: return self.error('Enter installed model name and task')
+        refs = self.kb_references()
         self.busy = True; self.status.set('Waiting for local Ollama (up to 180 seconds)…')
 
         def run():
             try:
-                res = ai.ask_local(m, q, p, imgs); self.after(0, lambda: self.finish_ai(res))
+                res = ai.ask_local(m, q, p, imgs, references=refs); self.after(0, lambda: self.finish_ai(res))
             except Exception as e:
                 self.after(0, lambda msg=str(e): self.finish_ai('ERROR: ' + msg, False))
         threading.Thread(target=run, daemon=True).start()
@@ -672,7 +927,7 @@ class Studio(tk.Tk):
         if not f: return
         if not messagebox.askyesno('Agent handover', 'Export project context, including notes and measurements, for manual review before sharing?', parent=self): return
         try:
-            ai.handover(self.p, f, self.question.get('1.0', 'end').strip())
+            ai.handover(self.p, f, self.question.get('1.0', 'end').strip(), self.kb_references())
             messagebox.showinfo('Exported', 'Review AGENT_TASK.md and project-context.json before sharing. Photos are not copied automatically.', parent=self)
         except Exception as e:
             self.error(e)
