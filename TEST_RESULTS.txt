@@ -1,6 +1,35 @@
 PCB Reverse Engineering Studio — test record
 ============================================
 
+## v0.6.0 Alpha (M4 schematic, ERC, boardview) — 2026-12-11
+Environment: Ubuntu container, Python 3.12.3, Pillow 12.3.0, OpenCV 4.14.0, Tesseract 5.3.4, KiCad 7.0.11 (kicad-cli), Xvfb.
+Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v
+Result: 85 tests, all PASS. New M4 tests:
+
+test_erc_boardview_compare_and_kicad_check (test_gui_smoke.GuiSmoke.test_erc_boardview_compare_and_kicad_check) ... ok
+test_back_part_without_registration_omitted (test_m4.Boardview.test_back_part_without_registration_omitted) ... ok
+test_demo_board_back_parts_mapped (test_m4.Boardview.test_demo_board_back_parts_mapped) ... ok
+test_export_parse_round_trip (test_m4.Boardview.test_export_parse_round_trip) ... ok
+test_malformed_input_rejected (test_m4.Boardview.test_malformed_input_rejected) ... ok
+test_contradiction_reported_not_raised (test_m4.Erc.test_contradiction_reported_not_raised) ... ok
+test_high_resistance_verified_link_flagged (test_m4.Erc.test_high_resistance_verified_link_flagged) ... ok
+test_megaohm_scale (test_m4.Erc.test_megaohm_scale) ... ok
+test_supply_to_ground_severity_follows_identification (test_m4.Erc.test_supply_to_ground_severity_follows_identification) ... ok
+test_export_writes_schematic_boardview_and_erc (test_m4.ExportFiles.test_export_writes_schematic_boardview_and_erc) ... ok
+test_candidate_pin_names_marked (test_m4.Schematic.test_candidate_pin_names_marked) ... ok
+test_contradiction_blocks_schematic (test_m4.Schematic.test_contradiction_blocks_schematic) ... ok
+test_kicad_round_trip_matches_verified_graph (test_m4.Schematic.test_kicad_round_trip_matches_verified_graph) ... ok
+test_nets_equal (test_m4.Schematic.test_nets_equal) ... ok
+test_only_verified_nets_drawn_and_unverified_listed (test_m4.Schematic.test_only_verified_nets_drawn_and_unverified_listed) ... ok
+
+KiCad round-trip gate: the generated schematic.kicad_sch is re-read by `kicad-cli sch export netlist` (KiCad 7.0.11); the resulting
+nets equal the verified graph (membership compared) for the demo board and the M4 test board. Unresolved pins stay unconnected and
+are never drawn as "no connect"; unverified records appear only in the sheet note.
+Boardview: export -> parse round trip of the M4 test board gives precision 1.0, recall 1.0, 0 false joins; each unresolved pin has a
+unique UNRESOLVED_ net. Malformed/mismatched-count BRD input rejected.
+ERC: supply-to-ground join reported as warning with candidate pin names and as error once the identity is confirmed; 4.7 kΩ reading
+behind a verified link flagged; contradiction reported instead of raising.
+
 ## v0.5.0 Alpha (M3 verification) — 2026-12-11
 Environment: as v0.4.0 (Ubuntu container, Python 3.12.3, Tesseract 5.3.4, OpenCV 4.14.0, Xvfb).
 Command: PCB_STUDIO_REQUIRE_GUI=1 xvfb-run -a python -m unittest discover -s tests -v

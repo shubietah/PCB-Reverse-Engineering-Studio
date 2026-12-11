@@ -43,6 +43,9 @@ Stored per user (Windows %APPDATA%\PCBStudio\knowledge.sqlite, Linux ~/.local/sh
 ## Instruments and CAD
 No drivers are needed: export readings from your meter's PC software or data logger as CSV/TSV and use Measurements → Import instrument CSV. For CAD comparison, export a netlist from KiCad (File → Export → Netlist, KiCad format) and use Nets → Compare with CAD netlist. See docs/VERIFICATION.md.
 
+## KiCad (optional)
+Install KiCad 7 or newer from https://www.kicad.org/download/ (Windows installer, or `sudo apt install kicad` on Ubuntu 24.04 and later). Exports always include schematic.kicad_sch; open it in KiCad's Schematic Editor. Nets → KiCad round-trip check needs kicad-cli, which Studio finds on PATH or in C:\Program Files\KiCad\<version>\bin. Boardview files (boardview.brd) open in OpenBoardView (https://github.com/OpenBoardView/OpenBoardView/releases).
+
 ## Verify an installation
 From the source root, with the virtual environment's Python:
 python -m unittest discover -s tests -v
@@ -52,4 +55,3 @@ Projects created by earlier versions (schema 1–4) open automatically and are u
 ## Troubleshooting
 If setup fails, verify Python/Tk, permissions and dependency compatibility. If the Ollama model is missing, check ollama list and the exact tag. If OCR fails, verify tesseract is on PATH. If the computer lacks GPU memory, choose a smaller model or CPU processing. Do not expose the Ollama server to the Internet.
 
-Optional KiCad download: https://www.kicad.org/download/ (native editable schematic integration is planned).

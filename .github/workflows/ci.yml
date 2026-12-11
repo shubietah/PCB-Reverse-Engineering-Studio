@@ -33,3 +33,11 @@ jobs:
         run: |
           python scripts/benchmark_detection.py
           python scripts/benchmark_copper.py
+      - name: KiCad round-trip gate (Linux, KiCad 7 from Ubuntu)
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+        env:
+          PCB_STUDIO_REQUIRE_KICAD: '1'
+        run: |
+          sudo apt-get install -y --no-install-recommends kicad
+          kicad-cli version
+          xvfb-run -a python -m unittest tests.test_m4 tests.test_gui_smoke -v

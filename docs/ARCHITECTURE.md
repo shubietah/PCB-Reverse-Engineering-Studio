@@ -1,6 +1,8 @@
 # Architecture
 Tkinter desktop interface (app.py) → platform-neutral project/electrical graph (core.py), pure-Python transforms (geometry.py), undo/redo snapshots (history.py), optional OpenCV helpers (vision.py, detect.py), Tesseract OCR wrapper (ocr.py), offline knowledgebase (knowledge.py, SQLite + FTS5 with LIKE fallback), synthetic board generator for tests/benchmarks (synthetic.py) and local AI adapter (ai.py).
 
+M4 adds exports that read only the verified graph: kicad_sch.py (KiCad 7 s-expression schematic, format 20230121, generic embedded symbols, deterministic UUIDs; round_trip() uses kicad-cli to export a netlist and compare), boardview.py (text BRD export/import) and core.erc() (rule checks, erc-report.json). A rejected-edge contradiction makes graph() raise, so these exports refuse to run until it is resolved.
+
 Schema 5 adds measurement power_state (unpowered|powered|unknown), instrument, source (manual|import) and raw (imported row + file hash); connection source "vision"; state-change history may list supporting measurement ids. Modules: copper.py (surface-copper candidates), netlist.py (bounded KiCad s-expression/XML parsing, CAD comparison), instruments.py (CSV/TSV readings).
 
 Schema 4 adds per-component package, bbox (with the proposing detector recorded in the audit), identification {mpn, manufacturer, package, status candidate|confirmed, source manual|knowledgebase|ocr|ai, citations, evidence} and pin_names {pin: {name, citation}}. validate() rejects a confirmed identification without evidence and pin names for unknown pins. The knowledgebase is per-user (not per-project); projects store only the citations they used.

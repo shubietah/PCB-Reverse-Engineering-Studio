@@ -4,7 +4,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 import uuid, threading, json
 from PIL import Image, ImageTk, ImageOps
-from . import core, ai, geometry, knowledge, netlist, instruments, __version__
+from . import core, ai, geometry, knowledge, netlist, instruments, kicad_sch, boardview, __version__
 from .history import History
 from .setup import show_setup
 
@@ -136,9 +136,11 @@ class Studio(tk.Tk):
         self.net_tree = ttk.Treeview(nt, columns=('state',), show='tree headings', height=12)
         self.net_tree.heading('#0', text='Connection'); self.net_tree.heading('state', text='Evidence')
         self.net_tree.column('#0', width=160); self.net_tree.column('state', width=150); self.net_tree.pack(fill='both', expand=True)
+        self.net_tree.bind('<<TreeviewSelect>>', lambda e: self.draw_overlay())
         for t, f in [('Add connection', self.connection), ('Change evidence state…', self.change_state), ('Delete selected connection', self.delete_connection),
                      ('View verified nets', self.show_nets), ('Connectivity report', self.show_report),
-                     ('Find visible copper links (this side)…', self.copper_links), ('Compare with CAD netlist…', self.compare_cad)]:
+                     ('Find visible copper links (this side)…', self.copper_links), ('Compare with CAD netlist…', self.compare_cad),
+                     ('Compare with boardview (.brd)…', self.compare_brd), ('Engineering rule check (ERC)', self.show_erc), ('KiCad round-trip check', self.kicad_check)]:
             ttk.Button(nt, text=t, command=f).pack(fill='x', pady=2)
         ttk.Label(nt, text='Only verified (electrical) links merge nets.\nVisual, inferred and unknown records stay separate; AI links remain candidates.', wraplength=290).pack(pady=4)
 
@@ -424,6 +426,17 @@ class Studio(tk.Tk):
                     self.canvas.create_oval(x - 3, y - 3, x + 3, y + 3, fill='' if ghost else '#ffcc66', outline='#6fd3ff' if ghost else '', tags='overlay')
                     nm = core.pin_label(c, pin)
                     self.canvas.create_text(x + 5, y, text=pin + (f' {nm}' if nm else ''), anchor='w', fill='#6fd3ff' if ghost else 'white', tags='overlay')
+        nsel = self.net_tree.selection() if hasattr(self, 'net_tree') else ()
+        if nsel:
+            try:
+                e0 = core.find_connection(self.p, nsel[0]); members = {e0['a'], e0['b']}
+                for v in core.graph(self.p).values():
+                    if e0['a'] in v: members |= set(v)
+                for a in members:
+                    if a in positions:
+                        x, y = positions[a]; self.canvas.create_oval(x - 9, y - 9, x + 9, y + 9, outline='#ffffff', width=2, tags='overlay')
+            except ValueError:
+                pass
         for e in self.p['connections']:
             if e['state'] != 'rejected' and e['a'] in positions and e['b'] in positions:
                 self.canvas.create_line(*positions[e['a']], *positions[e['b']], fill=STATE_COLOURS[e['state']], dash=() if e['state'] == 'electrical' else (5, 4), width=2, tags='overlay')
@@ -744,6 +757,41 @@ class Studio(tk.Tk):
             if out: Path(out).write_text(json.dumps(r, indent=2), encoding='utf-8')
         ttk.Button(w, text='Save full report (JSON)…', command=save).pack(anchor='e', padx=8, pady=(0, 8))
 
+    def compare_brd(self):
+        f = filedialog.askopenfilename(title='Boardview (text BRD)', filetypes=[('Boardview', '*.brd'), ('All files', '*')])
+        if not f: return
+        try:
+            bv = boardview.parse_brd(Path(f).read_text(encoding='utf-8', errors='replace'))
+            r = netlist.compare(core.graph(self.p), bv['nets'], core.endpoints(self.p))
+        except Exception as e:
+            return self.error(e)
+        pct = lambda v: 'n/a' if v is None else f'{100 * v:.1f}%'
+        core.log(self.p, 'compare_boardview', f'{Path(f).name} sha256={core.sha256_file(f)[:12]} precision={r["precision"]} recall={r["recall"]} false_joins={len(r["false_joins"])}'); self.dirty = True
+        messagebox.showinfo('Boardview comparison', f"Parts in boardview: {len(bv['parts'])}; nets: {len(bv['nets'])}\n"
+                            f"Pin numbers in BRD files are file order; check they match your annotation.\n\n"
+                            f"Precision {pct(r['precision'])}, recall {pct(r['recall'])}, false joins {len(r['false_joins'])}, split nets {len(r['splits'])}", parent=self)
+
+    def show_erc(self):
+        issues = core.erc(self.p)
+        w = tk.Toplevel(self); w.title('Engineering rule check'); txt = tk.Text(w, width=100, height=24, wrap='word'); txt.pack(fill='both', expand=True, padx=8, pady=8)
+        txt.insert('1.0', '\n'.join(f"[{i['severity'].upper()}] {i['message']}" + (f"\n    {', '.join(i['items'])}" if i['items'] else '') for i in issues) or 'No issues found by the built-in checks. This does not prove the reconstruction is complete or correct.')
+        txt.configure(state='disabled')
+
+    def kicad_check(self):
+        exe = kicad_sch.kicad_cli()
+        if not exe: return self.error('kicad-cli not found. Install KiCad 7 or newer (Help → Setup & Downloads).')
+        import tempfile
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                sch = Path(d) / 'check.kicad_sch'; sch.write_text(kicad_sch.schematic(self.p, project_name='check')[0], encoding='utf-8')
+                rt = kicad_sch.round_trip(sch, exe)
+            ok = kicad_sch.nets_equal(core.graph(self.p), rt)
+        except Exception as e:
+            return self.error(e)
+        core.log(self.p, 'kicad_round_trip', f'{exe}: {"equal" if ok else "DIFFERENT"} ({len(rt)} nets)'); self.dirty = True
+        (messagebox.showinfo if ok else messagebox.showerror)('KiCad round trip', f'KiCad re-read the generated schematic: {len(rt)} nets, '
+                                                              + ('identical to the verified graph.' if ok else 'DIFFERENT from the verified graph. Please report this.'), parent=self)
+
     def import_instrument(self):
         f = filedialog.askopenfilename(title='Instrument export (CSV/TSV)', filetypes=[('CSV/TSV', '*.csv *.tsv *.txt'), ('All files', '*')])
         if not f: return
@@ -779,7 +827,7 @@ class Studio(tk.Tk):
             except FileExistsError as fe:
                 if not messagebox.askyesno('Overwrite export', str(fe) + '\n\nOverwrite these files?', parent=self): return
                 ns = core.export(self.p, f, overwrite=True)
-            messagebox.showinfo('Export complete', f'{len(ns)} verified nets exported. SVG, CSV, JSON, connectivity report and KiCad XML netlist saved.', parent=self)
+            messagebox.showinfo('Export complete', f'{len(ns)} verified nets exported: KiCad schematic (.kicad_sch), KiCad netlist, boardview (.brd), ERC report, connectivity report, SVG, CSV and JSON.', parent=self)
         except Exception as e:
             self.error(e)
 

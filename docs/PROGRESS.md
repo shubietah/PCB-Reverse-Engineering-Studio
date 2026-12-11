@@ -10,8 +10,9 @@ Each agent records commit/PR, test command, result, fixture provenance, known li
 | M1 Professional UI, registration, calibration, undo/redo | **Implemented; gate partly met** | Alignment error quantified on synthetic ground truth (TEST_RESULTS.txt). Real two-sided board validation still required |
 | M2 Component library, OCR, detection | **Implemented; gate met on synthetic data only** | Held-out synthetic precision 0.79 / recall 0.83; every knowledgebase fact cited; no automatic verified merges (identification never touches connectivity). Real-board benchmark outstanding |
 | M3 Traces, pads, vias, verification queue, instrument import | **Implemented; gate met on synthetic data / fixtures** | CAD comparison tool with precision/recall/false joins; safe measurement records enforced in the data model. Real KiCad project comparison outstanding |
-| M4 Native KiCad schematic, ERC, boardview | Next | — |
-| M5–M9 | Not started | — |
+| M4 Native KiCad schematic, ERC, boardview | **Implemented; gate met on synthetic boards with KiCad 7.0.11** | kicad-cli re-reads the generated schematic and its netlist equals the verified graph (demo board + test boards; enforced in Linux CI). Cross-probing with KiCad itself and real-board schematics outstanding |
+| M5 Local AI manager, structured proposals, optional cloud adapters | Next | — |
+| M6–M9 | Not started | — |
 
 ## Checkpoint log
 
@@ -43,3 +44,10 @@ Each agent records commit/PR, test command, result, fixture provenance, known li
 - Tests: 70 pass. New: test_m3 (10), GUI queue/CAD compare and copper candidates (2).
 - Limitations: copper candidates are surface-only and synthetic-validated; vendor-specific instrument formats beyond generic CSV untested; vias are not followed across sides yet.
 - Next: M4 — native editable KiCad schematic export with generic symbols and verified nets, ERC-style checks, boardview export/import.
+
+### 2026-12-11 — v0.6.0 Alpha: M4 schematic, ERC, boardview (branch m4-kicad-schematic-boardview, stacked on M3)
+- Added: kicad_sch.py (KiCad 7 schematic writer, kicad-cli round trip, netlist equality), boardview.py (text BRD export/import), core.erc() and erc-report.json, GUI: ERC window, KiCad round-trip check, boardview comparison, verified-net highlight; Setup & Downloads KiCad status; CI installs KiCad 7 on Linux (Python 3.12 job) and runs the round-trip gate with PCB_STUDIO_REQUIRE_KICAD=1.
+- Tests: 85 pass. New: test_m4 (14), GUI ERC/boardview/KiCad round trip (1).
+- Gate evidence: kicad-cli 7.0.11 `sch export netlist` of the generated schematic equals core.graph() for the demo board and the M4 test board; boardview round trip has precision/recall 1.0 and no false joins.
+- Limitations: generic symbols only (no KiCad library symbol or footprint mapping); layout is a simple grid, not a functional schematic arrangement; BRD pin numbers are file order; binary/encrypted boardview formats not supported; no live cross-probe with KiCad/OpenBoardView (highlighting is inside Studio only); KiCad 8/9 not yet tested.
+- Next: M5 — local AI manager, structured AI proposals with an approval queue, optional cloud adapters with explicit consent, send preview, cost caps and OS credential storage.
