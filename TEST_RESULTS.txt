@@ -1,0 +1,5 @@
+Historical v0.1 prototype test record:
+Six core tests passed (candidate exclusion, conflict, export, handover, invalid input, transitive graph).
+Linux Xvfb GUI startup, sample image render and verified export reported PASS.
+Windows runtime, actual PCB accuracy, live Ollama and KiCad import: NOT TESTED.
+v0.1.1 source import and setup screen: fresh verification pending; see GitHub CI and docs/PROGRESS.md.

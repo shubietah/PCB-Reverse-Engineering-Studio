@@ -1,0 +1,2 @@
+# Third-party dependencies
+The project source is MIT. Python and Tcl/Tk, Pillow, OpenCV, NumPy, Tesseract, Ollama and optional KiCad are separately maintained and licensed. They are not vendored in this source repository. Consult upstream license files and model cards before redistribution or packaging. Model weights and manufacturer datasheets are not covered by this project's MIT licence. The synthetic example is original demonstration data, not an actual board design.

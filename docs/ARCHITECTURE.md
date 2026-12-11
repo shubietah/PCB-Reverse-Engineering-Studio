@@ -1,0 +1,4 @@
+# Architecture
+Tkinter desktop interface (app.py) → platform-neutral project/electrical graph (core.py) and local AI adapter (ai.py). setup.py provides user-controlled guidance. No web deployment. Projects are folder-based JSON with normalized coordinates and local image files. The schema version is 1. Each connection stores endpoints, evidence state and reason. Only electrical links union nets; rejected edges detect contradictory transitive unions. AI responses are stored separately and cannot modify the graph. SVG, XML, CSV and JSON are exports, not a manufacturing package.
+
+Future web architecture must reuse versioned project and graph schema, preserve source provenance, implement safe bounded parsing, and separate user data from public content. Add native CAD adapters, worker queues, local knowledge retrieval and optional cloud adapters through explicit consent.

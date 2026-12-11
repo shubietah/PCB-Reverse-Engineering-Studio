@@ -1,0 +1,2 @@
+# Contributing
+Report bugs with OS, Python version, reproduction steps, expected/actual behavior and sanitized logs. Do not attach private boards or proprietary files. Use a branch and pull request, add tests and update docs/PROGRESS.md. Run python -m unittest discover -s tests -v. All contributions must be compatible with MIT and third-party licences. Do not publish unverified nets as fact, introduce hidden network requests or add unlicensed datasets. Review the engineering protocol and roadmap first.

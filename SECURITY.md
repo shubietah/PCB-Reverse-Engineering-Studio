@@ -1,0 +1,2 @@
+# Security
+Alpha software: use trusted local files; keep confidential projects and keys outside Git. Essential processing is offline. The local AI adapter uses loopback only; verify the Ollama model is local. Manual external handover requires user review. Do not use output as a safety-certified or production-ready design. Report security vulnerabilities privately to the repository owner, using GitHub private vulnerability reporting if enabled. Do not post secrets or exploit details publicly. No guaranteed support SLA.
