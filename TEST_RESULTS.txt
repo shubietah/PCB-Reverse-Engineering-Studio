@@ -1,6 +1,31 @@
 PCB Reverse Engineering Studio — test record
 ============================================
 
+## v0.11.0 Alpha (M9 local-only web UI) — 2026-12-11
+Environment: as v0.10.0.
+Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v
+Result: 138 tests, all PASS. New M9 tests:
+
+test_open_in_browser_serves_this_project (test_gui_smoke.GuiSmoke.test_open_in_browser_serves_this_project) ... ok
+test_save_does_not_silently_replace_changes_made_elsewhere (test_gui_smoke.GuiSmoke.test_save_does_not_silently_replace_changes_made_elsewhere) ... ok
+test_add_and_reclassify_follow_core_rules (test_m9.EvidenceRules.test_add_and_reclassify_follow_core_rules) ... ok
+test_ai_proposal_accepted_only_as_candidate (test_m9.EvidenceRules.test_ai_proposal_accepted_only_as_candidate) ... ok
+test_analysis_report_and_export (test_m9.EvidenceRules.test_analysis_report_and_export) ... ok
+test_info_describes_api (test_m9.EvidenceRules.test_info_describes_api) ... ok
+test_overlay_maps_other_side_through_registration (test_m9.EvidenceRules.test_overlay_maps_other_side_through_registration) ... ok
+test_stale_revision_changes_nothing (test_m9.EvidenceRules.test_stale_revision_changes_nothing) ... ok
+test_bounded_json_bodies (test_m9.Security.test_bounded_json_bodies) ... ok
+test_host_and_origin_checked (test_m9.Security.test_host_and_origin_checked) ... ok
+test_only_loopback (test_m9.Security.test_only_loopback) ... ok
+test_paths_cannot_escape (test_m9.Security.test_paths_cannot_escape) ... ok
+test_static_page_has_no_data_and_strict_csp (test_m9.Security.test_static_page_has_no_data_and_strict_csp) ... ok
+test_token_required_and_compared (test_m9.Security.test_token_required_and_compared) ... ok
+test_folder_itself_is_the_project (test_m9.SingleProjectFolder.test_folder_itself_is_the_project) ... ok
+
+Frozen build (packaging/build.py): pcb-studio-cli --selftest -> "local web UI (loopback, token): OK", SELFTEST PASSED.
+Browser check (Playwright Chromium, headless), source server: page loaded with token, 4 connections listed, add connection saved (5 rows), verified net N001: C1:1, U1:1, analysis summary shown, back side rendered; 0 console errors.
+Installed pcb-studio_0.11.0_amd64.deb (`pcb-studio-cli --web` in an empty environment): page loaded with token, 4 connections listed, add connection saved (5 rows).
+
 ## v0.10.0 Alpha (M8 installers and packages) — 2026-12-11
 Environment: Ubuntu 24.04 container, Python 3.12.3, Tk 8.6, Tesseract 5.3.4, KiCad 7.0.11, Xvfb.
 Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v

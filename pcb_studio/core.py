@@ -903,6 +903,12 @@ def save(p, folder):
     _atomic_write(folder / 'project.json', json.dumps(validate(p), indent=2, ensure_ascii=False))
 
 
+def file_revision(folder):
+    """SHA-256 of the saved project.json, or None. Used to detect edits by another program (web UI, second window)."""
+    path = Path(folder) / 'project.json'
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
 def load(folder):
     path = Path(folder) / 'project.json'
     if path.stat().st_size > MAX_PROJECT_BYTES:

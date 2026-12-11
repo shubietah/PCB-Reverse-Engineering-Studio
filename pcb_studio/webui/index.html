@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>PCB Reverse Engineering Studio — local web</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>PCB Reverse Engineering Studio <span id="ver" class="muted"></span></h1>
+  <label>Project <select id="project"></select></label>
+  <span class="badge" title="This page talks only to the Studio server on this computer">Local only</span>
+  <span id="status" role="status" aria-live="polite"></span>
+</header>
+<div id="tokenwarn" class="warn" hidden>No session token. Open the full link printed by <code>pcb-studio-cli --web</code> (it ends with <code>#token=…</code>).</div>
+<main>
+  <section id="board" aria-label="Board photo">
+    <div class="toolbar">
+      <span>Side</span>
+      <button type="button" data-side="front" class="side on">Front</button>
+      <button type="button" data-side="back" class="side">Back</button>
+      <label class="inline"><input type="checkbox" id="showcand" checked> Show unverified candidates</label>
+    </div>
+    <div id="canvaswrap"><svg id="canvas" role="img" aria-label="Board photo with components and connections"></svg></div>
+    <ul class="legend">
+      <li><span class="ln electrical"></span>verified (electrical)</li>
+      <li><span class="ln visual"></span>visual candidate</li>
+      <li><span class="ln inferred"></span>inferred candidate</li>
+      <li><span class="ln unknown"></span>unknown</li>
+      <li><span class="ln rejected"></span>rejected</li>
+    </ul>
+    <p id="imgnote" class="muted"></p>
+  </section>
+  <section id="side">
+    <nav role="tablist">
+      <button type="button" role="tab" data-tab="conn" class="on">Connections</button>
+      <button type="button" role="tab" data-tab="meas">Measurements</button>
+      <button type="button" role="tab" data-tab="ai">AI proposals</button>
+      <button type="button" role="tab" data-tab="nets">Nets &amp; queue</button>
+      <button type="button" role="tab" data-tab="analysis">Analysis &amp; export</button>
+    </nav>
+
+    <div class="tab" id="tab-conn">
+      <form id="addconn">
+        <h2>Add connection</h2>
+        <div class="row"><label>From <select name="a" class="ends" required></select></label>
+          <label>To <select name="b" class="ends" required></select></label></div>
+        <label>Evidence class <select name="state" class="states"></select></label>
+        <label>Evidence (what you saw or measured) <input name="evidence" required maxlength="2000"></label>
+        <p class="hint">Verified (electrical) means you measured continuity unpowered. Anything else stays a candidate and does not form a net.</p>
+        <button>Add</button>
+      </form>
+      <h2>Connections</h2>
+      <table><thead><tr><th>From</th><th>To</th><th>Class</th><th>Source</th><th>Evidence</th><th></th></tr></thead><tbody id="conns"></tbody></table>
+      <form id="reclass" hidden>
+        <h2>Change evidence class of <span id="reclass-name"></span></h2>
+        <input type="hidden" name="cid">
+        <label>New class <select name="state" class="states"></select></label>
+        <label>Evidence for the change <input name="evidence" required maxlength="2000"></label>
+        <label>Supporting readings <select name="measurement_ids" multiple size="3"></select></label>
+        <div class="row"><button>Save change</button> <button type="button" id="reclass-cancel">Cancel</button></div>
+      </form>
+    </div>
+
+    <div class="tab" id="tab-meas" hidden>
+      <form id="addmeas">
+        <h2>Record a reading</h2>
+        <div class="row"><label>From <select name="a" class="ends" required></select></label>
+          <label>To <select name="b" class="ends" required></select></label></div>
+        <div class="row"><label>Mode <select name="mode" id="modes"></select></label>
+          <label>Value <input name="value" type="number" step="any" required></label>
+          <label>Unit <input name="unit" value="Ω" required maxlength="12"></label></div>
+        <div class="row"><label>Board power <select name="power_state" id="powers"></select></label>
+          <label>Instrument <input name="instrument" maxlength="200"></label></div>
+        <label>Conditions <input name="conditions" required maxlength="500" placeholder="e.g. unpowered, caps discharged, probes on pads"></label>
+        <button>Record</button>
+      </form>
+      <h2>Readings</h2>
+      <table><thead><tr><th>From</th><th>To</th><th>Mode</th><th>Value</th><th>Power</th><th>Conditions</th></tr></thead><tbody id="meas"></tbody></table>
+    </div>
+
+    <div class="tab" id="tab-ai" hidden>
+      <p class="hint">Proposals come from local AI, cloud AI or an external agent (desktop app). Accepting one records it as an unverified candidate; it never becomes verified without your own measurement.</p>
+      <table><thead><tr><th>Kind</th><th>Proposal</th><th>From</th><th>Status</th><th></th></tr></thead><tbody id="props"></tbody></table>
+    </div>
+
+    <div class="tab" id="tab-nets" hidden>
+      <div id="contradiction" class="warn" hidden></div>
+      <h2>Verified nets</h2><ul id="nets"></ul>
+      <h2>Unresolved pins</h2><p id="unresolved" class="mono"></p>
+      <h2>Verification queue</h2><ol id="queue"></ol>
+      <h2>Recent audit trail</h2><ol id="audit" class="mono small"></ol>
+    </div>
+
+    <div class="tab" id="tab-analysis" hidden>
+      <div class="row"><button type="button" id="runanalysis">Run analysis</button>
+        <button type="button" id="dlreport">Download report (HTML)</button>
+        <button type="button" id="export">Export files to project/exports</button></div>
+      <pre id="analysisout" class="small"></pre>
+      <h2>Notes</h2>
+      <form id="notes"><textarea name="notes" rows="6" maxlength="100000"></textarea><button>Save notes</button></form>
+    </div>
+  </section>
+</main>
+<footer class="muted">Evidence-first: only verified (electrical) records form nets. Desktop and web edit the same project files: a save never silently replaces changes made by the other.</footer>
+<script src="app.js"></script>
+</body>
+</html>

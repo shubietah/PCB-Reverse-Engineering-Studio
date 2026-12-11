@@ -25,7 +25,7 @@ class Studio(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f'PCB Reverse Engineering Studio | {__version__} Alpha'); self.geometry('1400x880'); self.minsize(1000, 620)
-        self.p = core.new_project(); self.folder = None; self.side = tk.StringVar(value='front')
+        self.p = core.new_project(); self.folder = None; self.disk_rev = None; self.side = tk.StringVar(value='front')
         self.zoom = 1.0; self.photo = None; self.click_mode = 'part'; self.dirty = False; self.busy = False
         self.history = History(); self._img_cache = (None, None); self._calib_first = None; self._render_pending = False
         self.iw = self.ih = 0; self.s = 1.0; self.kb = None; self.proposals = []; self.lookup_results = []; self.session_keys = {}
@@ -60,6 +60,7 @@ class Studio(tk.Tk):
         em.add_separator(); em.add_command(label='Edit selected component…', command=self.edit_part); em.add_command(label='Move selected component (click)', command=lambda: self.set_mode('move'))
         menu.add_cascade(label='Edit', menu=em)
         tm = tk.Menu(menu, tearoff=False); tm.add_command(label='Training studio…', command=self.training_studio)
+        tm.add_command(label='Open in browser (local web UI)', command=self.open_web)
         menu.add_cascade(label='Tools', menu=tm)
         hm = tk.Menu(menu, tearoff=False); hm.add_command(label='Setup & Downloads', command=lambda: show_setup(self)); hm.add_command(label='Workflow', command=self.help)
         menu.add_cascade(label='Help', menu=hm); self.config(menu=menu)
@@ -287,13 +288,14 @@ class Studio(tk.Tk):
         f = filedialog.askdirectory(title='Select an empty project folder')
         if not f: return
         if (Path(f) / 'project.json').exists(): return self.error('Project already exists in this folder')
-        self.p = core.new_project(n); self.folder = Path(f); self.history.clear(); self.dirty = True; self.save(); self.refresh()
+        self.p = core.new_project(n); self.folder = Path(f); self.disk_rev = None; self.history.clear(); self.dirty = True; self.save(); self.refresh()
 
     def open(self, folder=None):
         if self.busy or not self.guard(): return
         f = folder or filedialog.askdirectory(title='Open project folder')
         if not f: return
         try:
+            self.disk_rev = core.file_revision(f)
             self.p = core.load(f); self.folder = Path(f); self.history.clear(); self.dirty = False; self.zoom = 1.0
             for side, name in self.p['images'].items():
                 if side not in self.p['image_meta'] and (self.folder / name).is_file():
@@ -313,13 +315,55 @@ class Studio(tk.Tk):
             if not f: return False
             if (Path(f) / 'project.json').exists(): self.error('Existing project: choose another folder'); return False
             self.folder = Path(f)
+        on_disk = core.file_revision(self.folder)
+        if getattr(self, 'disk_rev', None) and on_disk and on_disk != self.disk_rev and not messagebox.askyesno(
+                'Project changed elsewhere', 'project.json was changed by another program (for example the local web UI) '
+                'after you opened it.\n\nSave anyway and replace those changes? Choose No, then reopen the project to see them.', parent=self):
+            return False
         try:
-            core.save(self.p, self.folder); self.dirty = False; self.status.set('Project saved locally'); return True
+            core.save(self.p, self.folder); self.disk_rev = core.file_revision(self.folder)
+            self.dirty = False; self.status.set('Project saved locally'); return True
         except Exception as e:
             self.error(e); return False
 
+    def open_web(self, open_browser=True):
+        """Serve this project to a browser on this computer only, from a separate process (Tk is not thread-safe).
+        Returns the launch URL."""
+        if not self.folder or (self.dirty and not self.save()):
+            return self.error('Save the project to a folder first.')
+        from . import web
+        import webbrowser
+        proc = getattr(self, 'web_proc', None)
+        if proc is None or proc[0].poll() is not None or proc[1] != Path(self.folder).resolve():
+            self.stop_web()
+            try:
+                self.web_proc = web.spawn(self.folder)
+            except Exception as e:
+                return self.error(f'Could not start the local web UI: {e}')
+        url = self.web_proc[2]
+        if open_browser:
+            webbrowser.open(url)
+        self.status.set('Local web UI running on this computer only: ' + url.split('#')[0])
+        messagebox.showinfo('Local web UI', 'The project is open in your browser (this computer only; nothing is uploaded).\n\n'
+                            'Both windows edit the same files. After editing in the browser, reopen the project here '
+                            'before editing it on the desktop; Studio will warn you if you try to save over browser changes.\n\n'
+                            'The browser link stops working when you close Studio.', parent=self)
+        return url
+
+    def stop_web(self):
+        proc = getattr(self, 'web_proc', None)
+        if proc and proc[0].poll() is None:
+            proc[0].terminate()
+            try:
+                proc[0].wait(5)
+            except Exception:
+                proc[0].kill()
+        self.web_proc = None
+
     def close_app(self):
-        if self.guard(): self.destroy()
+        if self.guard():
+            self.stop_web()
+            self.destroy()
 
     def import_image(self):
         if not self.folder and not self.save(): return

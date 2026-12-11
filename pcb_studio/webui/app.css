@@ -1,0 +1,52 @@
+:root{--ink:#182c25;--muted:#55756a;--line:#c9dcd2;--bg:#f6faf8;--acc:#24664c;--warn:#8a4b00;
+  --electrical:#1f7a4d;--visual:#1f5fa8;--inferred:#8a5cc2;--unknown:#7a7a7a;--rejected:#c0392b}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+label.inline{flex-direction:row;align-items:center;gap:5px;flex:0 0 auto}
+body{margin:0;font:14px/1.4 system-ui,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
+header{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:8px 14px;background:#fff;border-bottom:1px solid var(--line)}
+h1{font-size:17px;margin:0}h2{font-size:14px;margin:14px 0 6px}
+.muted{color:var(--muted)}.small{font-size:12px}.mono{font-family:ui-monospace,Consolas,monospace}
+.badge{background:#e3f1ea;color:var(--acc);border-radius:10px;padding:2px 9px;font-size:12px;font-weight:600}
+#status{margin-left:auto;font-size:13px}#status.err{color:var(--rejected);font-weight:600}
+.warn{background:#fff4e0;border:1px solid #f0c27a;color:var(--warn);padding:8px 12px;margin:8px 14px;border-radius:6px}
+main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(360px,1fr);gap:12px;padding:12px 14px}
+@media (max-width:980px){main{grid-template-columns:1fr}}
+section{background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px;min-width:0}
+.toolbar{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+button{font:inherit;padding:5px 11px;border:1px solid var(--line);background:#fff;border-radius:5px;cursor:pointer;color:var(--ink)}
+button:hover{border-color:var(--acc)}button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+#canvaswrap{border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#20302a}
+#canvas{display:block;width:100%;height:auto}
+#canvas .part circle{fill:#fff;stroke:#111;stroke-width:1.5}
+#canvas .part.other circle{fill:none;stroke:#fff;stroke-dasharray:3 2}
+#canvas .part text{fill:#fff;font-size:13px;font-weight:700;paint-order:stroke;stroke:#000;stroke-width:3px}
+#canvas line{stroke-width:3;stroke-linecap:round;vector-effect:non-scaling-stroke;cursor:pointer}
+#canvas line.electrical{stroke:var(--electrical);stroke-width:4}
+#canvas line.visual{stroke:var(--visual);stroke-dasharray:9 5}
+#canvas line.inferred{stroke:var(--inferred);stroke-dasharray:3 5}
+#canvas line.unknown{stroke:var(--unknown);stroke-dasharray:2 6}
+#canvas line.rejected{stroke:var(--rejected);stroke-dasharray:12 4 2 4}
+#canvas line.sel{stroke-width:7}
+.legend{display:flex;flex-wrap:wrap;gap:12px;list-style:none;padding:0;margin:8px 0 0;font-size:12px}
+.legend .ln{display:inline-block;width:26px;height:0;border-top:3px solid;margin-right:5px;vertical-align:middle}
+.ln.electrical{border-color:var(--electrical)}.ln.visual{border-color:var(--visual);border-top-style:dashed}
+.ln.inferred{border-color:var(--inferred);border-top-style:dotted}.ln.unknown{border-color:var(--unknown);border-top-style:dotted}
+.ln.rejected{border-color:var(--rejected);border-top-style:dashed}
+nav{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line);padding-bottom:6px}
+form{display:flex;flex-direction:column;gap:6px;margin:4px 0 10px;padding:8px;border:1px solid var(--line);border-radius:6px;background:#fbfdfc}
+form h2{margin:0}
+label{display:flex;flex-direction:column;gap:2px;font-size:12.5px;color:var(--muted);flex:1}
+input,select,textarea{font:inherit;color:var(--ink);padding:4px 6px;border:1px solid var(--line);border-radius:4px;background:#fff}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}
+.hint{font-size:12px;color:var(--muted);margin:2px 0}
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{border-bottom:1px solid #e3ece7;padding:4px 5px;text-align:left;vertical-align:top}
+th{background:#eef5f1;position:sticky;top:0}
+tr.sel td{background:#fff8d8}
+.pill{border-radius:9px;padding:1px 7px;color:#fff;font-size:11.5px;white-space:nowrap}
+.pill.electrical{background:var(--electrical)}.pill.visual{background:var(--visual)}.pill.inferred{background:var(--inferred)}
+.pill.unknown{background:var(--unknown)}.pill.rejected{background:var(--rejected)}
+pre{white-space:pre-wrap;background:#f3f7f5;padding:8px;border-radius:6px;max-height:420px;overflow:auto}
+footer{padding:4px 14px 14px;font-size:12px}
