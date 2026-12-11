@@ -1,6 +1,6 @@
 # PCB Reverse Engineering Studio
 
-**Free, open-source • Windows & Linux • Offline-first • Alpha v0.8.0**
+**Free, open-source • Windows & Linux • Offline-first • Alpha v0.9.0**
 
 A desktop workbench for reconstructing electrical connectivity from actual PCB photographs, component identification and technician-verified measurements. No paid AI API or website is required. Local AI is optional, and its findings remain hypotheses until independently verified.
 
@@ -24,6 +24,7 @@ A desktop workbench for reconstructing electrical connectivity from actual PCB p
 - **Circuit analysis** (Analysis tab) from verified links only: rails classified from pin names (candidate names flagged) with powered voltage readings taken against ground, power stages (converters with named input/output pins), and block hypotheses (decoupling, pull-up/down, resistive and feedback dividers) each listing its evidence, assumptions and the check that would confirm it. Coverage of pins on verified nets. A contradiction stops the analysis.
 - **Diagnosis log**: symptom, linked readings, alternative causes and the next safe check kept apart; mains, high-voltage and battery-pack equipment require acknowledging qualified procedures; an entry is resolved only with a verified outcome. Studio gives no live-probing, injection or rework instructions.
 - **Engineering report** (report.html, printable to PDF from any browser, or Markdown): photos with hashes, coverage, verified nets, rails, power stages, hypotheses, ERC, unverified records, measurements, diagnosis log, AI assistance summary, audit trail and an independent-review sign-off block.
+- **Training studio** (Tools menu): build licensed datasets from reviewed projects (split by board family, every file hashed, private licences marked "do not publish", COCO export), tune the built-in detector on the train split and benchmark it on the held-out test split against the baseline, and keep versions in a local model registry with activation gates and rollback.
 - **AI assistant with review queue**: local Ollama models (installed models listed, photo-capable ones flagged, model download through the local Ollama server), external-agent task export, and answers parsed into **proposals** (candidate connections, part identities, suggested checks) that you accept as unverified candidates or reject, each with a note. A model claiming "verified" is downgraded to inferred; endpoints that do not exist are dropped.
 - **Optional cloud AI** (Anthropic Claude, OpenAI, Google Gemini), off by default: exact send preview and explicit consent for every request, minimised project data (no name, notes, audit trail or file names), photos only when ticked, a monthly spending cap enforced on the worst-case cost, and API keys kept in the OS credential store, an environment variable or the session only.
 - Built-in Help → Setup & Downloads with installation instructions, model configuration, official links and installed-tool checks.

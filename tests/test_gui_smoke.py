@@ -213,6 +213,23 @@ class GuiSmoke(unittest.TestCase):
             filedialog.asksaveasfilename = orig
         self.assertIn('## Diagnosis log', out.read_text(encoding='utf-8'))
 
+    def test_training_studio_build_and_activate(self):
+        from pcb_studio import training, core
+        os.environ['PCB_STUDIO_MODELS'] = str(Path(self.tmp.name) / 'models')
+        from tkinter import messagebox
+        orig = messagebox.showinfo; messagebox.showinfo = lambda *a, **k: None
+        try:
+            s = self.s; d = s.training_studio(); s.update()
+            self.assertIn('builtin', d['tree'].get_children())
+            p = core.load(self.folder); core.set_bbox(p, 'U1', [.4, .4, .6, .6]); core.save(p, self.folder)
+            other = Path(self.tmp.name) / 'demo2'; shutil.copytree(self.folder, other)
+            b = s.dataset_builder(s._last_dialog); b['family'].set('A'); b['source'].set('bench'); b['add'](str(self.folder))
+            b['family'].set('B'); b['add'](str(other)); b['build'](str(Path(self.tmp.name) / 'ds'))
+            ds = training.load_dataset(Path(self.tmp.name) / 'ds'); self.assertEqual(len(ds['boards']), 2); self.assertFalse(ds['shareable'])
+            d['tree'].selection_set('builtin'); d['activate'](); self.assertEqual(training.load_registry()['active']['detector'], 'builtin')
+        finally:
+            messagebox.showinfo = orig; os.environ.pop('PCB_STUDIO_MODELS', None)
+
     def test_setup_window_opens(self):
         import tkinter as tk
         from pcb_studio.setup import show_setup
