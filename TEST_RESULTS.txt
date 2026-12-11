@@ -25,7 +25,11 @@ two consecutive builds, identical SHA-256:
   438eafa6b2324b2bfef39b2698b76d2c415e5bf6b8ed87a12ef19dc0961b3b12  pcb-studio-0.10.0-linux-x86_64.tar.gz
   e6c3e16f00a150da0cfc700967aa30dd2cb687045ce4e706b63e4db0b735125e  pcb-studio_0.10.0_amd64.deb
 .deb install on this container: dpkg -i, env -i pcb-studio-cli --selftest PASS, xvfb-run pcb-studio --gui-smoke 2 -> {"gui": "ok"} exit 0, dpkg -r PASS.
-Clean-container (Ubuntu 22.04/24.04, Debian 12) and Windows install/uninstall: GitHub Actions "Build installers" workflow on the M8 PR.
+GitHub Actions "Build installers" run 48817883837 (commit 34f6d6d), all jobs success:
+  linux (ubuntu-22.04): build, frozen self-test, GUI smoke, rebuild byte-identical
+  linux-install-test: ubuntu:22.04, ubuntu:24.04, debian:12 clean containers — checksum, apt install, self-test, GUI smoke, removal
+  windows: Inno Setup installer built (artifact 70 MB compressed), frozen self-test
+  windows-install-test: silent per-user install, self-test, GUI smoke, silent uninstall, folder removed
 
 ## v0.9.0 Alpha (M7 training studio) — 2026-12-11
 Environment: as v0.8.0.
