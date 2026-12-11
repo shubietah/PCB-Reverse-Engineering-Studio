@@ -27,6 +27,35 @@ class GuiSmoke(unittest.TestCase):
         self.s.dirty = False; self.s.destroy(); self.tmp.cleanup()
         os.environ.pop('PCB_STUDIO_KB', None)
 
+    def test_save_does_not_silently_replace_changes_made_elsewhere(self):
+        from unittest import mock
+        from pcb_studio import core
+        other = core.load(self.folder); other['notes'] = 'edited in the web UI'; core.save(other, self.folder)
+        self.s.p['notes'] = 'edited on the desktop'; self.s.dirty = True
+        with mock.patch('pcb_studio.app.messagebox.askyesno', return_value=False) as ask:
+            self.assertFalse(self.s.save())
+        ask.assert_called_once()
+        self.assertEqual(core.load(self.folder)['notes'], 'edited in the web UI')
+        with mock.patch('pcb_studio.app.messagebox.askyesno', return_value=True):
+            self.assertTrue(self.s.save())
+        self.assertEqual(core.load(self.folder)['notes'], 'edited on the desktop')
+        with mock.patch('pcb_studio.app.messagebox.askyesno') as ask:  # our own last save is not "elsewhere"
+            self.assertTrue(self.s.save()); ask.assert_not_called()
+
+    def test_open_in_browser_serves_this_project(self):
+        from unittest import mock
+        import urllib.request
+        with mock.patch('pcb_studio.app.messagebox.showinfo'):
+            url = self.s.open_web(open_browser=False)
+        try:
+            base, token = url.split('#token=')
+            req = urllib.request.Request(base + 'api/v1/projects/_', headers={'X-PCB-Token': token})
+            data = json.loads(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10).read())
+            self.assertEqual(data['name'], self.s.p['name'])
+        finally:
+            proc = self.s.web_proc[0]; self.s.stop_web()
+        self.assertIsNotNone(proc.poll())
+
     def overlay_texts(self):
         c = self.s.canvas
         return [c.itemcget(i, 'text') for i in c.find_withtag('overlay') if c.type(i) == 'text']

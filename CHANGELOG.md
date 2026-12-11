@@ -1,4 +1,16 @@
 # Changelog
+## 0.11.0 Alpha — M9 local-only web UI
+- web.py serves a browser UI and a versioned JSON API (v1) over the same core. Only these actions are exposed: add/reclassify/delete connection, add measurement, decide AI proposal, add/move part, notes. It also provides analysis, report and export. Every evidence rule applies unchanged.
+- Local only:
+  - loopback bind enforced in code;
+  - a per-launch 256-bit token, passed in the URL fragment;
+  - Host and Origin checks;
+  - strict CSP with no external resources;
+  - JSON bodies limited to 1 MiB;
+  - no request log.
+- Revision checks stop the browser and the desktop from silently overwriting each other. The desktop app now asks before saving over a project.json changed by another program.
+- Tools → Open in browser (local web UI) runs the server in a separate process. `pcb-studio-cli --web FOLDER [--port N] [--no-browser]` also starts it. The self-test exercises it and the installers bundle it.
+- docs/WEB.md: usage, security model and API reference.
 ## 0.10.0 Alpha — M8 installers and packages
 - Self-contained builds made with PyInstaller (packaging/pcb-studio.spec, packaging/build.py). They include Python, Tk, Pillow, headless OpenCV, NumPy, pypdf, keyring and the Anthropic SDK, and never include model weights or credentials.
 - Windows: per-user Inno Setup installer (no admin rights, Start menu entry, uninstaller). Linux: .deb (/opt/pcb-studio, desktop entry, declared X11/font dependencies) and a portable tar.gz. SHA256SUMS for every build.

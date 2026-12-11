@@ -59,6 +59,9 @@ No drivers are needed: export readings from your meter's PC software or data log
 ## KiCad (optional)
 Install KiCad 7 or newer from https://www.kicad.org/download/ (Windows installer, or `sudo apt install kicad` on Ubuntu 24.04 and later). Exports always include schematic.kicad_sch; open it in KiCad's Schematic Editor. Nets → KiCad round-trip check needs kicad-cli, which Studio finds on PATH or in C:\Program Files\KiCad\<version>\bin. Boardview files (boardview.brd) open in OpenBoardView (https://github.com/OpenBoardView/OpenBoardView/releases).
 
+## Local web UI (optional)
+Nothing to install. In the desktop app use Tools → Open in browser (local web UI), or run `pcb-studio-cli --web <folder>` and open the printed link. It listens on this computer only. See docs/WEB.md.
+
 ## Verify an installation
 From the source root, with the virtual environment's Python:
 python -m unittest discover -s tests -v

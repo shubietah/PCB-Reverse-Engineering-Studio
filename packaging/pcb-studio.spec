@@ -6,6 +6,7 @@ from PyInstaller.utils.hooks import collect_submodules
 ROOT = os.path.abspath(os.getcwd())
 icon = os.path.join(ROOT, 'build', 'icon.ico') if sys.platform == 'win32' else None
 datas = [(os.path.join(ROOT, 'docs'), 'docs'),
+         (os.path.join(ROOT, 'pcb_studio', 'webui'), os.path.join('pcb_studio', 'webui')),
          (os.path.join(ROOT, 'examples'), 'examples'),
          (os.path.join(ROOT, 'README.md'), '.'), (os.path.join(ROOT, 'LICENSE'), '.'),
          (os.path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), '.'), (os.path.join(ROOT, 'CHANGELOG.md'), '.')]

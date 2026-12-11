@@ -15,7 +15,7 @@ Each agent records commit/PR, test command, result, fixture provenance, known li
 | M6 Functional circuit analysis, diagnosis, reports | **Implemented; expert review outstanding** | Assumptions and safety gates enforced in the data model and stated in every hypothesis; analysis uses verified links only (tested); report has an independent-review block. The gate's expert review of real analyses has not happened. PDF via browser print, no Word export, no SPICE |
 | M7 Training studio, datasets, local model versioning | **Implemented; gate met on synthetic data** | Held-out benchmark by board family with baseline comparison; licences mandatory and recorded through dataset → model; activation gate and rollback tested. No real labelled boards yet; no neural-network training or ONNX runtime |
 | M8 Windows installer, Linux package | **Implemented; gate met in CI** | GitHub Actions run 48817883837: Windows installer and Linux packages built, second Linux build byte-identical, install + self-test + GUI smoke + uninstall passed on clean Ubuntu 22.04, Ubuntu 24.04, Debian 12 containers and a fresh Windows runner. Physical Windows desktops, ARM and code signing outstanding |
-| M9 | Not started (needs separate owner approval) | — |
+| M9 Optional web port (owner approved: local-only web UI) | **Implemented; gate met for the approved scope** | Owner approval recorded 2026-12-11. No private data publication: loopback-only bind enforced, token + Host/Origin checks, strict CSP, no outbound requests (13 security/API tests). Shared schema (v7 unchanged) and versioned API v1 over the same core. Hosted/multi-user deployment not built |
 
 ## Checkpoint log
 
@@ -80,3 +80,14 @@ Each agent records commit/PR, test command, result, fixture provenance, known li
 - Manual evidence (Ubuntu 24.04 container, Python 3.12.3): Linux build 284 MB, tar.gz 123 MB, .deb 127 MB; frozen self-test passes; `dpkg -i` then `pcb-studio-cli --selftest` under an empty environment and `pcb-studio --gui-smoke` under Xvfb pass; `dpkg -r` removes it. Two builds with the same SOURCE_DATE_EPOCH gave identical SHA-256 for both packages (after normalising base_library.zip).
 - Limitations: installers unsigned; no auto-update; x64 only; Windows installer not reproducible byte-for-byte; Windows install tested only on CI runners; clean-distribution installs verified in CI (run 48817883837), not on physical machines.
 - Next: M9 web reuse — waiting for the owner's approval.
+
+### 2026-12-11 — v0.10.0 Alpha merged and tagged for release
+- PRs #1–#9 (M0–M8) merged into main in order after green CI. The owner publishes the v0.10.0 pre-release (this agent cannot create tags or releases). Real-board testing is pending; the owner will run it.
+
+### 2026-12-11 — v0.11.0 Alpha: M9 local-only web UI (branch m9-local-web-ui, on main)
+- Owner approval: decision recorded 2026-12-11, scope "local-only web UI" (served from the user's own machine; no hosted or multi-user service).
+- Added: web.py (loopback-only server, API v1, token/Host/Origin checks, bounded JSON, revision conflicts, child-process launch for the desktop), pcb_studio/webui/ (HTML/CSS/JS, no external assets), `--web` CLI, Tools → Open in browser, core.file_revision() plus a desktop save warning when the file changed elsewhere, web check in `--selftest`, web UI bundled in installers, docs/WEB.md.
+- Tests: 138 pass. New: test_m9 (13: loopback-only, token, Host/Origin, CSP and no-innerHTML, path traversal, bounded bodies, evidence rules through the API, AI proposal stays a candidate, stale revision changes nothing, analysis/report/export, overlay, API description, single-project folder), GUI (2: desktop save refuses to silently replace external changes; desktop launches the web UI process and it serves the project).
+- Manual evidence: headless Chromium against the source server loaded the page, added a connection, ran the analysis and switched sides with no console errors; against the installed 0.11.0 .deb it loaded the page and added a connection; frozen self-test includes the web check.
+- Limitations: browser covers review and verification work only (no photo import, registration, calibration, detection, OCR, knowledgebase, AI requests, training or undo in the browser); one user on one machine; no hosted deployment.
+- Next: owner's real-board validation (M1–M3 gates), expert review of M6 analyses, code signing, then a beta.

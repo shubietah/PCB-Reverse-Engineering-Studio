@@ -26,6 +26,18 @@ def selftest(verbose=True):
         assert boardview.parse_brd(boardview.export_brd(q)[0])['nets'] == {'N001': ['C1:1', 'U1:1']}
         assert analysis.analyse(q)['ok']
         say(f'core, exports ({len(files)} files), KiCad schematic, boardview, analysis: OK')
+        from . import web
+        import urllib.request
+        srv = web.LocalServer(d); srv.start()
+        try:
+            base = f'http://127.0.0.1:{srv.port}'
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            assert b'app.js' in opener.open(base + '/', timeout=10).read()
+            req = urllib.request.Request(base + '/api/v1/projects/_', headers={'X-PCB-Token': srv.token})
+            assert json.loads(opener.open(req, timeout=10).read())['nets'] == {'N001': ['C1:1', 'U1:1']}
+        finally:
+            srv.stop()
+        say('local web UI (loopback, token): OK')
     for mod, what in (('cv2', 'OpenCV (detection, stitching, copper)'), ('pypdf', 'pypdf (datasheet indexing)'),
                       ('anthropic', 'Anthropic SDK (optional cloud AI)'), ('keyring', 'keyring (OS credential store)')):
         if importlib.util.find_spec(mod) is None:
@@ -49,7 +61,10 @@ def main(argv=None):
     ap.add_argument('--version', action='store_true', help='print the version and exit')
     ap.add_argument('--selftest', action='store_true', help='run the headless self-test and exit')
     ap.add_argument('--gui-smoke', type=float, metavar='SECONDS', help='open the main window, close it after SECONDS (installer check)')
-    ap.add_argument('project', nargs='?', help='project folder to open')
+    ap.add_argument('--web', action='store_true', help='serve the local-only web UI for FOLDER (a project or a folder of projects) instead of the desktop window')
+    ap.add_argument('--port', type=int, default=0, help='web UI port (default: a free port)')
+    ap.add_argument('--no-browser', action='store_true', help='with --web: print the link instead of opening a browser')
+    ap.add_argument('project', nargs='?', help='project folder to open (with --web: project or workspace folder, default: current folder)')
     a = ap.parse_args(argv)
     if a.version:
         print(__version__); return 0
@@ -58,6 +73,12 @@ def main(argv=None):
             return selftest()
         except Exception as e:
             print(f'SELFTEST FAILED: {e!r}'); return 1
+    if a.web:
+        from . import web
+        try:
+            return web.serve(a.project or '.', port=a.port, open_browser=not a.no_browser)
+        except (ValueError, OSError) as e:
+            print(f'Web UI not started: {e}'); return 2
     from .app import Studio
     s = Studio()
     if a.project:

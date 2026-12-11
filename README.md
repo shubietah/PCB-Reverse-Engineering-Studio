@@ -1,6 +1,6 @@
 # PCB Reverse Engineering Studio
 
-**Free, open-source • Windows & Linux • Offline-first • Alpha v0.10.0**
+**Free, open-source • Windows & Linux • Offline-first • Alpha v0.11.0**
 
 A desktop workbench for reconstructing electrical connectivity from actual PCB photographs, component identification and technician-verified measurements. No paid AI API or website is required. Local AI is optional, and its findings remain hypotheses until independently verified.
 
@@ -67,6 +67,10 @@ Later run:
     bash scripts/start-linux.sh
 
 Initial installation requires Internet access. OpenCV may need system libraries on some distributions. For core-only use, create a Python virtual environment and install requirements.txt instead of requirements-vision.txt, then execute run.py using that environment's Python.
+
+## Local web UI
+
+To open a project in your browser, use Tools → Open in browser (local web UI), or run `pcb-studio-cli --web <project or folder of projects>`. It serves the project from your own computer only, protected by a one-time link, and uploads nothing. You can review the board overlay, add and verify connections, record readings, accept or reject AI proposals, run the analysis and export, under the same evidence rules as the desktop. See [docs/WEB.md](docs/WEB.md).
 
 ## Offline AI and teaching the model
 
