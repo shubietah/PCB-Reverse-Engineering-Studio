@@ -1,6 +1,32 @@
 PCB Reverse Engineering Studio — test record
 ============================================
 
+## v0.10.0 Alpha (M8 installers and packages) — 2026-12-11
+Environment: Ubuntu 24.04 container, Python 3.12.3, Tk 8.6, Tesseract 5.3.4, KiCad 7.0.11, Xvfb.
+Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v
+Result: 123 tests, all PASS. New M8 tests:
+
+test_gui_smoke (test_m8.Cli.test_gui_smoke) ... ok
+test_module_entry_point (test_m8.Cli.test_module_entry_point) ... ok
+test_selftest_passes (test_m8.Cli.test_selftest_passes) ... ok
+test_selftest_reports_failure (test_m8.Cli.test_selftest_reports_failure) ... ok
+test_version (test_m8.Cli.test_version) ... ok
+test_build_pins_tools_and_never_bundles_weights (test_m8.Packaging.test_build_pins_tools_and_never_bundles_weights) ... ok
+test_installer_is_per_user_with_uninstaller (test_m8.Packaging.test_installer_is_per_user_with_uninstaller) ... ok
+test_spec_bundles_docs_and_both_executables (test_m8.Packaging.test_spec_bundles_docs_and_both_executables) ... ok
+test_frozen_root_uses_bundle_dir (test_m8.Resources.test_frozen_root_uses_bundle_dir) ... ok
+test_source_root_has_docs (test_m8.Resources.test_source_root_has_docs) ... ok
+test_install_kind_and_release_link (test_m8.SetupReport.test_install_kind_and_release_link) ... ok
+
+Packaging (python packaging/build.py, PyInstaller 6.22.3, SOURCE_DATE_EPOCH=1765400000):
+frozen pcb-studio-cli --selftest: SELFTEST PASSED (13 export files; OpenCV, pypdf, Anthropic SDK, keyring, Tk 8.6 available)
+dist/pcb-studio 284 MB; pcb-studio-0.10.0-linux-x86_64.tar.gz 122957365 bytes; pcb-studio_0.10.0_amd64.deb 127240894 bytes
+two consecutive builds, identical SHA-256:
+  438eafa6b2324b2bfef39b2698b76d2c415e5bf6b8ed87a12ef19dc0961b3b12  pcb-studio-0.10.0-linux-x86_64.tar.gz
+  e6c3e16f00a150da0cfc700967aa30dd2cb687045ce4e706b63e4db0b735125e  pcb-studio_0.10.0_amd64.deb
+.deb install on this container: dpkg -i, env -i pcb-studio-cli --selftest PASS, xvfb-run pcb-studio --gui-smoke 2 -> {"gui": "ok"} exit 0, dpkg -r PASS.
+Clean-container (Ubuntu 22.04/24.04, Debian 12) and Windows install/uninstall: GitHub Actions "Build installers" workflow on the M8 PR.
+
 ## v0.9.0 Alpha (M7 training studio) — 2026-12-11
 Environment: as v0.8.0.
 Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v

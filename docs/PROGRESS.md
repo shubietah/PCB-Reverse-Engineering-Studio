@@ -14,7 +14,7 @@ Each agent records commit/PR, test command, result, fixture provenance, known li
 | M5 Local AI manager, structured proposals, optional cloud adapters | **Implemented; gate met with mocked providers** | Offline: everything except the explicit cloud send works without network; send preview + digest-bound consent enforced in code; keys never on disk (tests check the settings file); cap enforced before any request. Live provider calls not exercised |
 | M6 Functional circuit analysis, diagnosis, reports | **Implemented; expert review outstanding** | Assumptions and safety gates enforced in the data model and stated in every hypothesis; analysis uses verified links only (tested); report has an independent-review block. The gate's expert review of real analyses has not happened. PDF via browser print, no Word export, no SPICE |
 | M7 Training studio, datasets, local model versioning | **Implemented; gate met on synthetic data** | Held-out benchmark by board family with baseline comparison; licences mandatory and recorded through dataset → model; activation gate and rollback tested. No real labelled boards yet; no neural-network training or ONNX runtime |
-| M8 Windows installer, Linux package | Next | — |
+| M8 Windows installer, Linux package | **Implemented; Linux gate met locally, CI install matrix pending** | Frozen self-test and GUI smoke after a clean .deb install; two Linux builds byte-identical; CI installs and uninstalls on clean Ubuntu 22.04/24.04, Debian 12 and Windows (see the PR run). Physical Windows desktops, ARM and code signing outstanding |
 | M9 | Not started (needs separate owner approval) | — |
 
 ## Checkpoint log
@@ -73,3 +73,10 @@ Each agent records commit/PR, test command, result, fixture provenance, known li
 - Example (synthetic, 5 families × 4 boards, seed-generated): tuned parameters reached held-out test F1 0.973 vs 0.924 for the baseline on the same split. Synthetic numbers only.
 - Limitations: tuning covers the classical detector's parameters only; no PyTorch training, ONNX inference or LLM fine-tuning in-app (datasets export COCO for external tools); no real labelled dataset exists yet.
 - Next: M8 — Windows installer and Linux package with reproducible build runners.
+
+### 2026-12-11 — v0.10.0 Alpha: M8 installers and packages (branch m8-installers-packaging, stacked on M7)
+- Added: cli.py (--version, --selftest, --gui-smoke), resources.py (bundle-aware doc lookup), packaging/ (PyInstaller spec, build.py, icon, Inno Setup script), requirements-build.txt (pinned PyInstaller), .github/workflows/build.yml (build + clean-machine install/uninstall + draft release on tags), docs/BUILDING.md, installation type in Setup & Downloads.
+- Tests: 123 pass. New: test_m8 (11: resource lookup in source and frozen layouts, --version, self-test pass and failure, python -m entry point, GUI smoke subprocess, spec/installer/build-pin checks, setup report).
+- Manual evidence (Ubuntu 24.04 container, Python 3.12.3): Linux build 284 MB, tar.gz 123 MB, .deb 127 MB; frozen self-test passes; `dpkg -i` then `pcb-studio-cli --selftest` under an empty environment and `pcb-studio --gui-smoke` under Xvfb pass; `dpkg -r` removes it. Two builds with the same SOURCE_DATE_EPOCH gave identical SHA-256 for both packages (after normalising base_library.zip).
+- Limitations: installers unsigned; no auto-update; x64 only; Windows installer not reproducible byte-for-byte; Windows install tested only on CI runners; Docker was unavailable locally, so clean-distribution installs rely on CI.
+- Next: M9 web reuse — waiting for the owner's approval.

@@ -1,4 +1,11 @@
 # Changelog
+## 0.10.0 Alpha — M8 installers and packages
+- Self-contained builds made with PyInstaller (packaging/pcb-studio.spec, packaging/build.py). They include Python, Tk, Pillow, headless OpenCV, NumPy, pypdf, keyring and the Anthropic SDK, and never include model weights or credentials.
+- Windows: per-user Inno Setup installer (no admin rights, Start menu entry, uninstaller). Linux: .deb (/opt/pcb-studio, desktop entry, declared X11/font dependencies) and a portable tar.gz. SHA256SUMS for every build.
+- New command line: `pcb-studio-cli --version`, `--selftest` (headless end-to-end check of the core and all exports) and `--gui-smoke SECONDS`; `python -m pcb_studio` also works. The build stops if the frozen self-test fails.
+- Reproducible Linux packages: SOURCE_DATE_EPOCH for archive and zip timestamps, sorted entries. Two builds of one commit are byte-identical.
+- CI (build.yml): builds on Ubuntu 22.04 and Windows; installs on clean Ubuntu 22.04/24.04, Debian 12 and Windows, runs the self-test and GUI smoke, then uninstalls and checks removal. Tags create a draft release.
+- Bundled docs are found inside installed builds (resources.py). Setup & Downloads shows the installation type and links to the releases page. The vision extra now uses opencv-python-headless, which cuts the build from 481 MB to 284 MB.
 ## 0.9.0 Alpha — M7 training studio
 - training.py: datasets from reviewed projects with mandatory licence, source and board family; family-level train/val/test split with leakage check; labels only from reviewed data (outlines, confirmed identities, pin anchors, verified nets, rejected pairs); SHA-256 manifest; COCO export; synthetic CC0 dataset generator.
 - Detector tuning (grid search on train, val/test reported, baseline compared on the same held-out split) and a per-user model registry: versions with dataset hash, metrics and licence; activation requires held-out metrics; lower-scoring versions need a written override; rollback; weight files hash-verified.

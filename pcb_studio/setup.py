@@ -4,7 +4,8 @@ from tkinter import ttk, messagebox
 from tkinter.scrolledtext import ScrolledText
 from pathlib import Path
 import platform, sys, shutil, importlib, importlib.util, webbrowser, subprocess, threading, queue
-ROOT = Path(__file__).resolve().parent.parent
+from .resources import root as _root
+ROOT = _root()
 LINKS = {
     "Python downloads": "https://www.python.org/downloads/",
     "Ollama downloads": "https://ollama.com/download",
@@ -14,6 +15,7 @@ LINKS = {
     "KiCad downloads": "https://www.kicad.org/download/",
     "OpenBoardView (boardview viewer)": "https://github.com/OpenBoardView/OpenBoardView/releases",
     "Anthropic API keys (optional cloud AI)": "https://platform.claude.com/settings/keys",
+    "Studio installers (GitHub releases)": "https://github.com/shubietah/PCB-Reverse-Engineering-Studio/releases",
     "GitHub repository": "https://github.com/shubietah/PCB-Reverse-Engineering-Studio",
 }
 def _version(module):
@@ -70,10 +72,15 @@ def _cloud():
     return f'{cap}; {sdk}; {store}'
 
 
+def install_kind():
+    if getattr(sys, 'frozen', False):
+        return f"installed build ({Path(sys.executable).parent}); self-test: pcb-studio-cli --selftest"
+    return f"source checkout ({ROOT})"
 def environment_report():
     from . import __version__, core
     return "\n".join([
         f"PCB Studio: {__version__} (project schema {core.SCHEMA_VERSION})",
+        f"Installation: {install_kind()}",
         f"OS: {platform.platform()}",
         f"Python: {sys.version.split()[0]}",
         f"Python executable: {sys.executable}",

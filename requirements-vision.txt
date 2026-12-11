@@ -1,6 +1,6 @@
 -r requirements.txt
-# Optional features: stitching, trace preview and component detection (OpenCV/NumPy),
+# Optional features (headless OpenCV: Studio uses Tk, not OpenCV windows): stitching, trace preview and component detection (OpenCV/NumPy),
 # datasheet PDF text indexing (pypdf).
-opencv-python>=4.8,<5
+opencv-python-headless>=4.8,<5
 numpy>=1.26,<3
 pypdf>=4,<7

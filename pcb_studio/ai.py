@@ -6,7 +6,8 @@ action, without system proxies and without following redirects.
 import urllib.request, urllib.parse, json, base64, io, re
 from pathlib import Path
 from PIL import Image
-RULES = (Path(__file__).resolve().parent.parent / 'docs' / 'AI_ENGINEERING_PROTOCOL.md').read_text(encoding='utf-8')
+from . import resources
+RULES = resources.read_doc('AI_ENGINEERING_PROTOCOL.md')
 DEFAULT_ENDPOINT = 'http://127.0.0.1:11434'
 LOOPBACK = ('127.0.0.1', 'localhost', '::1')
 MAX_RESPONSE = 4_000_000

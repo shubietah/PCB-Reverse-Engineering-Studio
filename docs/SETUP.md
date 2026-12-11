@@ -1,6 +1,9 @@
 # Setup & Downloads
 
 ## Essential application
+Easiest: install the Windows installer or the Linux .deb/.tar.gz from the GitHub release page; they include Python, Tk, Pillow, OpenCV, pypdf, keyring and the Anthropic SDK. Verify with `pcb-studio-cli --selftest`. Build details and the tested OS matrix: docs/BUILDING.md.
+
+From source:
 Windows: install Python 3.11/3.12 with Tk and launcher from https://www.python.org/downloads/windows/ ; run the reviewed setup script from the source root:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1
 Later use scripts\start-windows.bat.
