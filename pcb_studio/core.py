@@ -22,7 +22,7 @@ from pathlib import Path
 from collections import defaultdict
 from . import geometry
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 STATES = ('inferred', 'visual', 'electrical', 'unknown', 'rejected')
 STATE_LABELS = {
     'electrical': 'verified (electrical)',
@@ -56,7 +56,7 @@ def new_project(name='Untitled'):
     return {'version': SCHEMA_VERSION, 'name': str(name), 'images': {}, 'image_meta': {}, 'parts': {},
             'connections': [], 'measurements': [], 'notes': '', 'ai_reviews': [], 'audit': [],
             'landmarks': [], 'calibration': {}, 'registration': None,
-            'view': {s: {'rotation': 0, 'mirror': False} for s in SIDES}}
+            'view': {s: {'rotation': 0, 'mirror': False} for s in SIDES}, 'proposals': []}
 
 
 def finite(x):
@@ -680,6 +680,10 @@ def migrate(data):
             m.setdefault('power_state', 'unknown'); m.setdefault('instrument', ''); m.setdefault('source', 'manual'); m.setdefault('raw', None)
         data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 4 -> 5'})
         data['version'] = v = 5
+    if v == 5:
+        data.setdefault('proposals', [])
+        data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 5 -> 6'})
+        data['version'] = v = 6
     if v != SCHEMA_VERSION:
         raise ValueError(f'Unsupported project version: {v!r}')
     return data
@@ -734,6 +738,13 @@ def validate(p):
                                   'power_state': m['power_state'], 'instrument': str(m.get('instrument', '')), 'source': m['source'], 'raw': m.get('raw')})
     for key in ('images', 'image_meta', 'notes', 'ai_reviews', 'audit', 'calibration', 'registration'):
         q[key] = p.get(key, q[key])
+    pids = set()
+    for pr in p.get('proposals', []):
+        if pr['id'] in pids or pr.get('kind') not in PROPOSAL_KINDS or pr.get('status') not in PROPOSAL_STATUSES or not isinstance(pr.get('data'), dict):
+            raise ValueError('Invalid AI proposal record')
+        if pr['kind'] == 'connection' and pr['data'].get('state') not in AI_STATES:
+            raise ValueError('AI connection proposal with a verified or invalid state')
+        pids.add(pr['id']); q['proposals'].append(json.loads(json.dumps(pr)))
     lids = set()
     for lm in p.get('landmarks', []):
         if lm['id'] in lids or not str(lm['label']).strip():
@@ -758,6 +769,53 @@ def validate(p):
     if not isinstance(q['notes'], str) or not isinstance(q['ai_reviews'], list) or not isinstance(q['audit'], list):
         raise ValueError('Invalid notes, reviews or audit trail')
     return q
+
+
+# --- AI proposals (schema 6) ---------------------------------------------
+# Structured suggestions parsed from an AI answer. They live apart from the
+# evidence graph until a person accepts one; accepting a connection creates a
+# record with source "ai" in a NON-verified class (visual / inferred / unknown).
+
+PROPOSAL_KINDS = ('connection', 'identification', 'check')
+PROPOSAL_STATUSES = ('pending', 'accepted', 'rejected')
+AI_STATES = ('visual', 'inferred', 'unknown')
+
+
+def add_proposal(p, kind, data, origin):
+    if kind not in PROPOSAL_KINDS:
+        raise ValueError('Unknown proposal kind')
+    if kind == 'connection' and data.get('state') not in AI_STATES:
+        raise ValueError('AI connection proposals must be visual, inferred or unknown')
+    pr = {'id': new_id(), 'kind': kind, 'data': json.loads(json.dumps(data)), 'origin': dict(origin), 'status': 'pending',
+          'created': now(), 'decided': None, 'note': '', 'result': None}
+    p.setdefault('proposals', []).append(pr)
+    return pr['id']
+
+
+def find_proposal(p, pid):
+    for pr in p.get('proposals', []):
+        if pr['id'] == pid:
+            return pr
+    raise ValueError('Unknown proposal')
+
+
+def decide_proposal(p, pid, accept, note=''):
+    """Accept (apply as an unverified candidate) or reject a pending AI proposal."""
+    pr = find_proposal(p, pid)
+    if pr['status'] != 'pending':
+        raise ValueError('Proposal already decided')
+    d, who = pr['data'], pr['origin'].get('label', 'AI')
+    if accept:
+        if pr['kind'] == 'connection':
+            ev = f"{who}: {d.get('evidence') or 'no evidence given'}" + (f' | reviewer: {note}' if str(note).strip() else '')
+            pr['result'] = add_connection(p, d['a'], d['b'], d['state'], ev, source='ai')
+        elif pr['kind'] == 'identification':
+            set_identification(p, d['ref'], d['mpn'], package=d.get('package', ''), source='ai',
+                               note=f"{who}: {d.get('evidence', '')}" + (f' | reviewer: {note}' if str(note).strip() else ''))
+            pr['result'] = d['ref']
+    pr['status'] = 'accepted' if accept else 'rejected'
+    pr['decided'] = now(); pr['note'] = str(note)
+    log(p, 'proposal_' + pr['status'], f"{pid} {pr['kind']} {json.dumps(d, ensure_ascii=False)[:200]} from {who}" + (f': {note}' if note else ''))
 
 
 # --- persistence ----------------------------------------------------------

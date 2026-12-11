@@ -11,8 +11,9 @@ Each agent records commit/PR, test command, result, fixture provenance, known li
 | M2 Component library, OCR, detection | **Implemented; gate met on synthetic data only** | Held-out synthetic precision 0.79 / recall 0.83; every knowledgebase fact cited; no automatic verified merges (identification never touches connectivity). Real-board benchmark outstanding |
 | M3 Traces, pads, vias, verification queue, instrument import | **Implemented; gate met on synthetic data / fixtures** | CAD comparison tool with precision/recall/false joins; safe measurement records enforced in the data model. Real KiCad project comparison outstanding |
 | M4 Native KiCad schematic, ERC, boardview | **Implemented; gate met on synthetic boards with KiCad 7.0.11** | kicad-cli re-reads the generated schematic and its netlist equals the verified graph (demo board + test boards; enforced in Linux CI). Cross-probing with KiCad itself and real-board schematics outstanding |
-| M5 Local AI manager, structured proposals, optional cloud adapters | Next | — |
-| M6–M9 | Not started | — |
+| M5 Local AI manager, structured proposals, optional cloud adapters | **Implemented; gate met with mocked providers** | Offline: everything except the explicit cloud send works without network; send preview + digest-bound consent enforced in code; keys never on disk (tests check the settings file); cap enforced before any request. Live provider calls not exercised |
+| M6 Functional circuit analysis and reports | Next | — |
+| M7–M9 | Not started | — |
 
 ## Checkpoint log
 
@@ -51,3 +52,9 @@ Each agent records commit/PR, test command, result, fixture provenance, known li
 - Gate evidence: kicad-cli 7.0.11 `sch export netlist` of the generated schematic equals core.graph() for the demo board and the M4 test board; boardview round trip has precision/recall 1.0 and no false joins.
 - Limitations: generic symbols only (no KiCad library symbol or footprint mapping); layout is a simple grid, not a functional schematic arrangement; BRD pin numbers are file order; binary/encrypted boardview formats not supported; no live cross-probe with KiCad/OpenBoardView (highlighting is inside Studio only); KiCad 8/9 not yet tested.
 - Next: M5 — local AI manager, structured AI proposals with an approval queue, optional cloud adapters with explicit consent, send preview, cost caps and OS credential storage.
+
+### 2026-12-11 — v0.7.0 Alpha: M5 AI manager and proposals (branch m5-ai-manager-proposals, stacked on M4)
+- Added: schema v6 proposals and decide_proposal, proposals.py (answer parser), local model manager in ai.py, cloud.py (Claude via official SDK, OpenAI, Gemini; preview/consent/cap/keyring), GUI review queue, cloud preview and settings dialogs, Setup & Downloads status, requirements-cloud.txt, docs/SETUP.md "Cloud AI".
+- Tests: 97 pass. New: test_m5 (11, mocked Ollama/Anthropic/OpenAI/Gemini servers on loopback), GUI proposal review + cloud preview (1); migration test extended to schema 6.
+- Limitations: no live call to any cloud provider was made (no keys in CI, by design); OpenAI/Gemini request shapes follow their public REST APIs but are verified only against mocks; token estimate is a conservative character count, not the provider's tokenizer; the cap is per user per month on this computer; no automatic retrieval beyond the cited knowledgebase references already in M2.
+- Next: M6 — functional circuit analysis (power tree, rails, blocks from verified topology), diagnosis notes with safety gates, report export.

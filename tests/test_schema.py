@@ -16,7 +16,7 @@ class SchemaTests(unittest.TestCase):
         p = core.validate(json.loads((ROOT / 'tests' / 'fixtures' / 'v1_project.json').read_text(encoding='utf-8')))
         self.assertEqual(p['version'], core.SCHEMA_VERSION)
         self.assertTrue(all(e['source'] == 'manual' and e['id'] for e in p['connections']))
-        self.assertEqual([a['detail'] for a in p['audit'] if a['action'] == 'migrate'], ['schema 1 -> 2', 'schema 2 -> 3', 'schema 3 -> 4', 'schema 4 -> 5'])
+        self.assertEqual([a['detail'] for a in p['audit'] if a['action'] == 'migrate'], ['schema 1 -> 2', 'schema 2 -> 3', 'schema 3 -> 4', 'schema 4 -> 5', 'schema 5 -> 6'])
         self.assertEqual(p['view']['back'], {'rotation': 0, 'mirror': False})
         with tempfile.TemporaryDirectory() as d:
             core.save(p, d)

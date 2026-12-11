@@ -1,6 +1,31 @@
 PCB Reverse Engineering Studio — test record
 ============================================
 
+## v0.7.0 Alpha (M5 AI manager and proposals) — 2026-12-11
+Environment: as v0.6.0 plus anthropic 1.17.0 and keyring 25.7.0 (requirements-cloud.txt); no OS credential store backend in the container.
+Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v
+Result: 97 tests, all PASS. New M5 tests:
+
+test_ai_proposals_review_and_cloud_preview (test_gui_smoke.GuiSmoke.test_ai_proposals_review_and_cloud_preview) ... ok
+test_anthropic_request_via_sdk (test_m5.Cloud.test_anthropic_request_via_sdk) ... ok
+test_consent_and_cap_enforced_before_any_request (test_m5.Cloud.test_consent_and_cap_enforced_before_any_request) ... ok
+test_credentials_never_on_disk (test_m5.Cloud.test_credentials_never_on_disk) ... ok
+test_openai_and_gemini_requests (test_m5.Cloud.test_openai_and_gemini_requests) ... ok
+test_preview_is_minimised_and_bound_to_content (test_m5.Cloud.test_preview_is_minimised_and_bound_to_content) ... ok
+test_not_running (test_m5.LocalManager.test_not_running) ... ok
+test_status_lists_models_and_flags_vision (test_m5.LocalManager.test_status_lists_models_and_flags_vision) ... ok
+test_accept_creates_unverified_ai_records_only (test_m5.Proposals.test_accept_creates_unverified_ai_records_only) ... ok
+test_parse_downgrades_and_drops (test_m5.Proposals.test_parse_downgrades_and_drops) ... ok
+test_reject_records_note (test_m5.Proposals.test_reject_records_note) ... ok
+test_v5_project_migrates (test_m5.Proposals.test_v5_project_migrates) ... ok
+
+All provider tests run against mock HTTP servers on 127.0.0.1; no request left the machine and no real key was used.
+Checked: a wrong or stale consent digest, a zero cap and a cap smaller than the worst case are all refused before any request reaches the
+server; the Claude request carries the protocol as system prompt, effort "high" and refusal fallback ("default", beta
+server-side-fallback-2026-07-01) and no thinking parameter; the API key is absent from the settings/ledger file; project name and notes are
+absent from every request body; a "verified" claim from a model becomes an inferred candidate and the verified graph is unchanged after
+accepting all proposals.
+
 ## v0.6.0 Alpha (M4 schematic, ERC, boardview) — 2026-12-11
 Environment: Ubuntu container, Python 3.12.3, Pillow 12.3.0, OpenCV 4.14.0, Tesseract 5.3.4, KiCad 7.0.11 (kicad-cli), Xvfb.
 Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v

@@ -1,0 +1,5 @@
+-r requirements.txt
+# Optional cloud AI adapters (off by default; see docs/SETUP.md "Cloud AI").
+# anthropic: official SDK for Claude. keyring: stores API keys in the OS credential store.
+anthropic>=1.17,<2
+keyring>=25,<27

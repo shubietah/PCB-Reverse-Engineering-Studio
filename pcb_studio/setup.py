@@ -13,6 +13,7 @@ LINKS = {
     "Tesseract for Windows (UB Mannheim builds)": "https://github.com/UB-Mannheim/tesseract/wiki",
     "KiCad downloads": "https://www.kicad.org/download/",
     "OpenBoardView (boardview viewer)": "https://github.com/OpenBoardView/OpenBoardView/releases",
+    "Anthropic API keys (optional cloud AI)": "https://platform.claude.com/settings/keys",
     "GitHub repository": "https://github.com/shubietah/PCB-Reverse-Engineering-Studio",
 }
 def _version(module):
@@ -49,6 +50,26 @@ def _kb_status():
         return f'{path} (unreadable: {e})'
 
 
+def _ollama():
+    from . import ai
+    st = ai.local_status(timeout=1)
+    if not st['running']:
+        return 'not reachable at 127.0.0.1:11434 (optional)'
+    return f"{st['version']} — {len(st['models'])} models: " + (', '.join(m['name'] for m in st['models']) or 'none (use AI assistant → Download model)')
+
+
+def _cloud():
+    from . import cloud
+    try:
+        s = cloud.load_settings()
+    except Exception as e:
+        return f'settings unreadable: {e}'
+    sdk = 'Anthropic SDK installed' if cloud._have_sdk() else 'Anthropic SDK not installed (pip install -r requirements-cloud.txt)'
+    store = 'OS credential store available' if cloud.keyring_backend() else 'no OS credential store (keyring not installed or no backend)'
+    cap = f"monthly cap ${s['monthly_cap_usd']:.2f}, spent ${cloud.spent_this_month(s):.4f}" if s['monthly_cap_usd'] > 0 else 'disabled (no monthly cap set)'
+    return f'{cap}; {sdk}; {store}'
+
+
 def environment_report():
     from . import __version__, core
     return "\n".join([
@@ -64,6 +85,8 @@ def environment_report():
         f"pypdf: {'installed' if importlib.util.find_spec('pypdf') else 'not installed (optional: datasheet PDF indexing)'}",
         f"Knowledgebase: {_kb_status()}",
         f"KiCad CLI: {_kicad()}",
+        f"Local AI (Ollama server): {_ollama()}",
+        f"Cloud AI (optional): {_cloud()}",
     ])
 def show_setup(parent):
     w=tk.Toplevel(parent); w.title("Setup & Downloads"); w.geometry("850x690"); w.minsize(600,450)
