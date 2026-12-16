@@ -2,6 +2,8 @@
 import json, tempfile, unittest
 from pathlib import Path
 from pcb_studio import core, analysis, report
+import sys as _sys; _sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))  # noqa: E702
+from _verify import verify, add_verified  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -18,7 +20,7 @@ def ldo_board(confirm=True):
     core.set_identification(p, 'U2', 'TESTMCU'); core.apply_pin_names(p, 'U2', [{'pin': '1', 'name': 'RESET'}, {'pin': '2', 'name': 'VSS'}])
     if confirm:
         core.confirm_identification(p, 'U1', 'full marking, package and logo matched'); core.confirm_identification(p, 'U2', 'marking matched')
-    v = lambda a, b: core.set_connection_state(p, core.add_connection(p, a, b, 'visual', 'trace'), 'electrical', 'continuity, unpowered')
+    v = lambda a, b: verify(p, core.add_connection(p, a, b, 'visual', 'trace'))
     for a, b in [('U1:1', 'C1:1'), ('U1:2', 'C1:2'), ('U1:2', 'C2:2'), ('U1:3', 'C2:1'), ('U1:3', 'R1:1'), ('R1:2', 'R2:1'), ('R2:1', 'U1:4'),
                  ('R2:2', 'U1:2'), ('R3:1', 'U1:3'), ('R3:2', 'U2:1'), ('U2:2', 'U1:2')]:
         v(a, b)

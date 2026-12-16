@@ -162,10 +162,10 @@ def blocks(p, nets, rail_info):
 def coverage(p, nets):
     ends = core.endpoints(p)
     verified = {a for v in nets.values() for a in v}
-    by_state = {s: sum(1 for e in p['connections'] if e['state'] == s) for s in core.STATES}
+    by_state = {s: sum(1 for e in p['connections'] if e['state'] == s and (s != 'electrical' or core.is_verified(e))) for s in core.STATES}
     ids = [(c.get('identification') or {}).get('status', 'unidentified') for c in p['parts'].values()]
     return {'endpoints': len(ends), 'resolved': len(verified), 'resolved_pct': round(100 * len(verified) / len(ends), 1) if ends else 0.0,
-            'records_by_state': by_state, 'parts': len(p['parts']),
+            'records_by_state': by_state, 'quarantined': sum(1 for e in p['connections'] if e['state'] == 'electrical' and not core.is_verified(e)), 'parts': len(p['parts']),
             'identities': {k: ids.count(k) for k in ('confirmed', 'candidate', 'unidentified')},
             'pending_ai_proposals': sum(1 for x in p.get('proposals', []) if x['status'] == 'pending')}
 

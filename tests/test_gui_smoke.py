@@ -32,15 +32,24 @@ class GuiSmoke(unittest.TestCase):
         from pcb_studio import core
         other = core.load(self.folder); other['notes'] = 'edited in the web UI'; core.save(other, self.folder)
         self.s.p['notes'] = 'edited on the desktop'; self.s.dirty = True
-        with mock.patch('pcb_studio.app.messagebox.askyesno', return_value=False) as ask:
+        with mock.patch('pcb_studio.app.messagebox.askyesnocancel', return_value=None) as ask:  # Cancel
             self.assertFalse(self.s.save())
         ask.assert_called_once()
         self.assertEqual(core.load(self.folder)['notes'], 'edited in the web UI')
-        with mock.patch('pcb_studio.app.messagebox.askyesno', return_value=True):
+        with mock.patch('pcb_studio.app.messagebox.askyesnocancel', return_value=True):  # Yes: replace
             self.assertTrue(self.s.save())
         self.assertEqual(core.load(self.folder)['notes'], 'edited on the desktop')
-        with mock.patch('pcb_studio.app.messagebox.askyesno') as ask:  # our own last save is not "elsewhere"
+        with mock.patch('pcb_studio.app.messagebox.askyesnocancel') as ask:  # our own last save is not "elsewhere"
             self.assertTrue(self.s.save()); ask.assert_not_called()
+        # No: keep the desktop version as a conflict copy and reload what is on disk (nothing is lost)
+        other = core.load(self.folder); other['notes'] = 'second web edit'; core.save(other, self.folder)
+        self.s.p['notes'] = 'second desktop edit'; self.s.dirty = True
+        with mock.patch('pcb_studio.app.messagebox.askyesnocancel', return_value=False), mock.patch('pcb_studio.app.messagebox.showinfo'):
+            self.assertFalse(self.s.save())
+        self.assertEqual(self.s.p['notes'], 'second web edit')
+        copies = list(self.folder.glob('project.conflict-*.json'))
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(json.loads(copies[0].read_text(encoding='utf-8'))['notes'], 'second desktop edit')
 
     def test_open_in_browser_serves_this_project(self):
         from unittest import mock

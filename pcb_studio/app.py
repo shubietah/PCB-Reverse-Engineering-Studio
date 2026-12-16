@@ -4,14 +4,14 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 import uuid, threading, json
 from PIL import Image, ImageTk, ImageOps
-from . import core, ai, geometry, knowledge, netlist, instruments, kicad_sch, boardview, cloud, __version__
+from . import core, verification, ai, geometry, knowledge, netlist, instruments, kicad_sch, boardview, cloud, __version__
 from . import proposals as aiprop, analysis, report
 from .history import History
 from .setup import show_setup
 
 Image.MAX_IMAGE_PIXELS = 130_000_000
 MAX_IMPORT_PIXELS = 80_000_000
-STATE_COLOURS = {'electrical': '#53e59a', 'visual': '#efb74f', 'inferred': '#c79bff', 'unknown': '#9aa7a2'}
+STATE_COLOURS = {'quarantined': '#d98b1f', 'electrical': '#53e59a', 'visual': '#efb74f', 'inferred': '#c79bff', 'unknown': '#9aa7a2'}
 MODES = {
     'part': 'Click image to add a component',
     'pin': 'Click image to locate a pin of the selected component',
@@ -154,6 +154,7 @@ class Studio(tk.Tk):
         self.meas.pack(fill='both', expand=True)
         ttk.Button(mt, text='Add measurement', command=self.measure).pack(fill='x', pady=3); ttk.Button(mt, text='View conditions', command=self.show_measure).pack(fill='x')
         ttk.Button(mt, text='Import instrument CSV…', command=self.import_instrument).pack(fill='x', pady=3)
+        ttk.Button(mt, text='Retract selected reading…', command=self.retract_measurement).pack(fill='x')
         ttk.Label(mt, text='Resistance, continuity, diode and capacitance readings are accepted only with the board unpowered and discharged.', wraplength=290, foreground='#55756a').pack(anchor='w')
 
     def _verify_tab(self, vt):
@@ -295,8 +296,7 @@ class Studio(tk.Tk):
         f = folder or filedialog.askdirectory(title='Open project folder')
         if not f: return
         try:
-            self.disk_rev = core.file_revision(f)
-            self.p = core.load(f); self.folder = Path(f); self.history.clear(); self.dirty = False; self.zoom = 1.0
+            self.p, self.disk_rev = core.load_with_revision(f); self.folder = Path(f); self.history.clear(); self.dirty = False; self.zoom = 1.0
             for side, name in self.p['images'].items():
                 if side not in self.p['image_meta'] and (self.folder / name).is_file():
                     with Image.open(self.folder / name) as im:
@@ -315,13 +315,24 @@ class Studio(tk.Tk):
             if not f: return False
             if (Path(f) / 'project.json').exists(): self.error('Existing project: choose another folder'); return False
             self.folder = Path(f)
-        on_disk = core.file_revision(self.folder)
-        if getattr(self, 'disk_rev', None) and on_disk and on_disk != self.disk_rev and not messagebox.askyesno(
-                'Project changed elsewhere', 'project.json was changed by another program (for example the local web UI) '
-                'after you opened it.\n\nSave anyway and replace those changes? Choose No, then reopen the project to see them.', parent=self):
-            return False
         try:
-            core.save(self.p, self.folder); self.disk_rev = core.file_revision(self.folder)
+            try:  # compare-and-swap under the OS-level project lock shared with the web UI and other windows
+                self.disk_rev = core.save(self.p, self.folder, expected_revision=getattr(self, 'disk_rev', None))
+            except core.RevisionConflict:
+                choice = messagebox.askyesnocancel(
+                    'Project changed elsewhere', 'project.json was changed by another program (for example the local web UI) '
+                    'after you opened it.\n\nYes: replace those changes with yours.\nNo: keep your version as a separate copy '
+                    '(project.conflict-<time>.json) and reload the project from disk.\nCancel: do nothing.', parent=self)
+                if choice is None:
+                    return False
+                if choice:
+                    self.disk_rev = core.save(self.p, self.folder)
+                else:
+                    copy = self.folder / f"project.conflict-{core.now().replace(':', '').replace('+', '_')}.json"
+                    copy.write_text(json.dumps(self.p, indent=2, ensure_ascii=False), encoding='utf-8')
+                    self.p, self.disk_rev = core.load_with_revision(self.folder); self.history.clear(); self.dirty = False; self.refresh()
+                    messagebox.showinfo('Reloaded', f'Reloaded from disk. Your version is kept in {copy.name}.', parent=self)
+                    return False
             self.dirty = False; self.status.set('Project saved locally'); return True
         except Exception as e:
             self.error(e); return False
@@ -519,7 +530,8 @@ class Studio(tk.Tk):
                 pass
         for e in self.p['connections']:
             if e['state'] != 'rejected' and e['a'] in positions and e['b'] in positions:
-                self.canvas.create_line(*positions[e['a']], *positions[e['b']], fill=STATE_COLOURS[e['state']], dash=() if e['state'] == 'electrical' else (5, 4), width=2, tags='overlay')
+                key = 'quarantined' if e['state'] == 'electrical' and e.get('quarantine') else e['state']
+                self.canvas.create_line(*positions[e['a']], *positions[e['b']], fill=STATE_COLOURS[key], dash=() if core.is_verified(e) else (5, 4), width=2, tags='overlay')
         for r, c in self.p['parts'].items():
             if c['side'] == side and c.get('bbox'):
                 b = c['bbox']; a0 = self.to_canvas(side, b[:2]); a1 = self.to_canvas(side, b[2:])
@@ -627,8 +639,8 @@ class Studio(tk.Tk):
         for r, c in self.p['parts'].items(): self.parts.insert('', 'end', iid=r, text=r, values=(c['side'], c['kind'], c['mark']))
         if sel and self.parts.exists(sel[0]): self.parts.selection_set(sel[0])
         for e in self.p['connections']:
-            self.net_tree.insert('', 'end', iid=e['id'], text=e['a'] + ' ↔ ' + e['b'], values=(core.STATE_LABELS[e['state']] + ('' if e['source'] == 'manual' else f" [{e['source']}]"),))
-        for m in self.p['measurements']: self.meas.insert('', 'end', iid=m['id'], text=m['a'] + ' ↔ ' + m['b'], values=(f'{m["value"]} {m["unit"]}',))
+            self.net_tree.insert('', 'end', iid=e['id'], text=e['a'] + ' ↔ ' + e['b'], values=(core.state_label(e) + ('' if e['source'] == 'manual' else f" [{e['source']}]"),))
+        for m in self.p['measurements']: self.meas.insert('', 'end', iid=m['id'], text=m['a'] + ' ↔ ' + m['b'], values=(f'{m["value"]} {m["unit"]}' + (' (retracted)' if m.get('retracted') else ''),))
         reg = self.p.get('registration') or {}
         for lm in self.p['landmarks']:
             res = reg.get('residuals', {}).get(lm['id'])
@@ -710,7 +722,7 @@ class Studio(tk.Tk):
         ttk.Button(fr, text='Record', command=commit).grid(row=len(vars_), column=1, sticky='e', pady=8)
 
     def connection(self):
-        self.endpoint_dialog('Record connection', [('Evidence state', core.STATES, 'inferred'), ('Evidence / conditions', None, '')],
+        self.endpoint_dialog('Record connection', [('Evidence state (verify later with readings)', [s for s in core.STATES if s != 'electrical'], 'inferred'), ('Evidence / conditions', None, '')],
                              lambda p, a, b, s, e: core.add_connection(p, a, b, s, e))
 
     def delete_connection(self):
@@ -722,29 +734,56 @@ class Studio(tk.Tk):
         s = [cid] if cid else self.net_tree.selection()
         if not s: return self.error('Select a connection record first')
         e = core.find_connection(self.p, s[0]); w = tk.Toplevel(self); w.title('Change evidence state'); w.transient(self); w.grab_set()
+        self._last_dialog = w
         fr = ttk.Frame(w, padding=14); fr.pack(fill='both', expand=True)
-        ttk.Label(fr, text=f"{e['a']} ↔ {e['b']}  (currently {core.STATE_LABELS[e['state']]}, source {e['source']})").grid(row=0, column=0, columnspan=2, sticky='w')
-        st = tk.StringVar(value=e['state']); ev = tk.StringVar()
-        ttk.Label(fr, text='New state').grid(row=1, column=0, sticky='w', pady=5); ttk.Combobox(fr, textvariable=st, values=core.STATES, state='readonly', width=40).grid(row=1, column=1, pady=5)
-        ttk.Label(fr, text='Evidence for change').grid(row=2, column=0, sticky='w', pady=5); ttk.Entry(fr, textvariable=ev, width=42).grid(row=2, column=1, pady=5)
-        ttk.Label(fr, text='Verified (electrical) requires direct equivalence confirmed by measurement AND inspection/documentation.\nA continuity beep alone is not sufficient.',
-                  wraplength=460, foreground='#8a4b00').grid(row=3, column=0, columnspan=2, pady=5)
-        ms = [m for m in self.p['measurements'] if {m['a'], m['b']} == {e['a'], e['b']}]
-        ttk.Label(fr, text='Supporting readings').grid(row=4, column=0, sticky='nw', pady=5)
-        lb = tk.Listbox(fr, selectmode='multiple', height=min(5, max(1, len(ms))), width=52, exportselection=False); lb.grid(row=4, column=1, pady=5)
+        ttk.Label(fr, text=f"{e['a']} ↔ {e['b']}  (currently {core.state_label(e)}, source {e['source']})").grid(row=0, column=0, columnspan=2, sticky='w')
+        if e.get('quarantine'):
+            ttk.Label(fr, text='Quarantined: ' + e['quarantine']['reason'], wraplength=460, foreground='#8a4b00').grid(row=1, column=0, columnspan=2, sticky='w')
+        st = tk.StringVar(value=e['state']); ev = tk.StringVar(); basis = tk.StringVar(value='measurement'); rv = tk.StringVar(value=getattr(self, 'reviewer', ''))
+        ref = tk.StringVar(); exc = tk.StringVar(); inspected = tk.BooleanVar(value=False)
+        rows = [('New state', ttk.Combobox(fr, textvariable=st, values=core.STATES, state='readonly', width=40)),
+                ('Evidence / justification', ttk.Entry(fr, textvariable=ev, width=42)),
+                ('Verification basis', ttk.Combobox(fr, textvariable=basis, values=verification.EVIDENCE_TYPES, state='readonly', width=40)),
+                ('Reviewer (your name)', ttk.Entry(fr, textvariable=rv, width=42)),
+                ('Document reference', ttk.Entry(fr, textvariable=ref, width=42)),
+                ('Reviewed exception', ttk.Entry(fr, textvariable=exc, width=42))]
+        for i, (label, widget) in enumerate(rows, 2):
+            ttk.Label(fr, text=label).grid(row=i, column=0, sticky='w', pady=3); widget.grid(row=i, column=1, pady=3)
+        ttk.Checkbutton(fr, text='I inspected the copper path; it does not pass through a component\n(zero-ohm link, fuse, inductor, ferrite, resistor)',
+                        variable=inspected).grid(row=8, column=0, columnspan=2, sticky='w', pady=3)
+        ttk.Label(fr, text=f'Verified (electrical) needs unpowered resistance/continuity readings between exactly these pins '
+                           f'(≤{verification.DIRECT_MAX_OHMS:g} Ω; up to {verification.EXCEPTION_MAX_OHMS:g} Ω or a bare tone only with a written exception), '
+                           'or an authoritative document reference, plus your name. A continuity beep alone is not sufficient.',
+                  wraplength=460, foreground='#8a4b00').grid(row=9, column=0, columnspan=2, pady=5)
+        ms = [m for m in self.p['measurements'] if {m['a'], m['b']} == {e['a'], e['b']} and not m.get('retracted')]
+        ttk.Label(fr, text='Supporting readings').grid(row=10, column=0, sticky='nw', pady=5)
+        lb = tk.Listbox(fr, selectmode='multiple', height=min(5, max(1, len(ms))), width=52, exportselection=False); lb.grid(row=10, column=1, pady=5)
         for m in ms: lb.insert('end', f"{m['mode']} {m['value']} {m['unit']} [{m['power_state']}] {m['conditions'][:30]}")
         if not ms: lb.insert('end', '(no readings between these endpoints yet)'); lb.configure(state='disabled')
+        w._vars = {'state': st, 'evidence': ev, 'basis': basis, 'reviewer': rv, 'reference': ref, 'exception': exc, 'inspected': inspected, 'readings': lb}
 
         def commit():
-            if st.get() == 'electrical' and e['state'] != 'electrical' and not messagebox.askyesno('Confirm verification', 'Mark this link as verified electrical connectivity?', parent=w): return
+            verify = st.get() == 'electrical'
+            if verify and not messagebox.askyesno('Confirm verification', 'Mark this link as verified electrical connectivity?', parent=w): return
             ids = [ms[i]['id'] for i in lb.curselection()] if ms else []
-            if self.mutate('change evidence state', core.set_connection_state, e['id'], st.get(), ev.get(), ids): w.destroy()
-        ttk.Button(fr, text='Apply', command=commit).grid(row=5, column=1, sticky='e', pady=8)
+            if verify: self.reviewer = rv.get().strip()
+            kw = dict(reviewer=rv.get(), evidence_type=basis.get(), reference=ref.get(), exception=exc.get(), path_inspected=inspected.get()) if verify else {}
+            if self.mutate('change evidence state', lambda p: core.set_connection_state(p, e['id'], st.get(), ev.get(), ids, **kw)): w.destroy()
+        w._commit = commit
+        ttk.Button(fr, text='Apply', command=commit).grid(row=11, column=1, sticky='e', pady=8)
+
+    def retract_measurement(self):
+        s = self.meas.selection()
+        if not s: return self.error('Select a reading first')
+        m = core.find_measurement(self.p, s[0])
+        reason = self.askstr('Retract reading', f"Why is the reading {m['a']} – {m['b']} ({m['value']} {m['unit']}) wrong?\n"
+                                                 'It stays in the project, marked retracted. Verified links that used it are quarantined.')
+        if reason: self.mutate('retract reading', core.retract_measurement, m['id'], reason)
 
     def show_report(self):
         try: r = core.connectivity_report(self.p)
         except Exception as e: return self.error(e)
-        lines = [f"Verified nets: {len(r['verified_nets'])}"] + [f"{core.STATE_LABELS[k]}: {len(v)}" for k, v in r['candidates_and_unknowns'].items()] + [f"Unresolved endpoints: {len(r['unresolved_endpoints'])}"]
+        lines = [f"Verified nets: {len(r['verified_nets'])}"] + [f"{core.STATE_LABELS[k]}: {len(v)}" for k, v in r['candidates_and_unknowns'].items()] + [f"Quarantined (re-verify): {len(r['quarantined'])}", f"Unresolved endpoints: {len(r['unresolved_endpoints'])}"]
         messagebox.showinfo('Connectivity report', '\n'.join(lines), parent=self)
 
     def measure(self, a=None, b=None, mode='resistance', value='', unit='ohm', source='manual', raw=None):
@@ -777,7 +816,7 @@ class Studio(tk.Tk):
 
     def queue_change_state(self):
         it = self.queue_item()
-        if not it or it['kind'] != 'connection': return self.error('Select a connection item')
+        if not it or it['kind'] not in ('connection', 'quarantined'): return self.error('Select a connection item')
         self.change_state(it['id'])
 
     # --- copper candidates, CAD comparison, instrument import ------------------
@@ -903,11 +942,20 @@ class Studio(tk.Tk):
         f = filedialog.askdirectory(title='Select export folder')
         if not f: return
         try:
-            try: ns = core.export(self.p, f)
+            rev = None if self.dirty else getattr(self, 'disk_rev', None)
+            try: ns = core.export(self.p, f, revision=rev)
             except FileExistsError as fe:
                 if not messagebox.askyesno('Overwrite export', str(fe) + '\n\nOverwrite these files?', parent=self): return
-                ns = core.export(self.p, f, overwrite=True)
-            messagebox.showinfo('Export complete', f'{len(ns)} verified nets exported: KiCad schematic (.kicad_sch), KiCad netlist, boardview (.brd), ERC report, engineering report (report.html), analysis, connectivity report, SVG, CSV and JSON.', parent=self)
+                ns = core.export(self.p, f, overwrite=True, revision=rev)
+            msg = (f'{len(ns)} verified nets exported: KiCad schematic, KiCad netlist, boardview (.brd + manifest), ERC report, engineering report, '
+                   'analysis, connectivity report, SVG, CSV, JSON, export audit and a manifest with checksums.')
+            if not ns.boardview_complete:
+                msg += f'\n\nBoardview is INCOMPLETE (declared in boardview-manifest.json): {ns.boardview_omitted} pins or parts without a measured position were left out, not guessed.'
+            if not ns.audit_ok:
+                msg += '\n\nEXPORT AUDIT FOUND PROBLEMS: see export-audit.json before using these files.'
+            if rev is None:
+                msg += '\n\nThe project had unsaved changes; the manifest records the exported content hash instead of a saved revision.'
+            (messagebox.showwarning if not ns.audit_ok else messagebox.showinfo)('Export complete', msg, parent=self)
         except Exception as e:
             self.error(e)
 

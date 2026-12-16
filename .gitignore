@@ -18,3 +18,9 @@ private/
 exports/
 *.sqlite*
 project.tmp
+
+# Studio runtime files next to a project (v0.12)
+project.json.lock
+project.json.bak
+project.conflict-*.json
+.project.json.*.tmp

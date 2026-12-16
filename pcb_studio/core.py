@@ -20,9 +20,9 @@ Endpoints that appear in no electrical record are reported as unresolved.
 import json, re, math, csv, html, os, uuid, hashlib, datetime, tempfile
 from pathlib import Path
 from collections import defaultdict
-from . import geometry
+from . import geometry, verification
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 STATES = ('inferred', 'visual', 'electrical', 'unknown', 'rejected')
 STATE_LABELS = {
     'electrical': 'verified (electrical)',
@@ -38,10 +38,21 @@ POWER_STATES = ('unpowered', 'powered', 'unknown')
 # Modes that inject test current: only valid (and safe for the meter) on an unpowered, discharged board.
 UNPOWERED_ONLY = ('continuity', 'resistance', 'diode', 'capacitance')
 MAX_PROJECT_BYTES = 64 * 1024 * 1024
+QUARANTINE_LABEL = 'quarantined (was verified; evidence does not meet the verification policy)'
 MAX_AUDIT = 20000
 EXPORT_FILES = ('verified-netlist.json', 'connectivity-report.json', 'components.csv', 'connections.csv',
                 'measurements.csv', 'schematic.svg', 'verified.net', 'project-snapshot.json',
-                'schematic.kicad_sch', 'boardview.brd', 'erc-report.json', 'analysis.json', 'report.html')
+                'schematic.kicad_sch', 'boardview.brd', 'erc-report.json', 'analysis.json', 'report.html',
+                'boardview-manifest.json', 'export-audit.json', 'export-manifest.json')
+
+
+def is_verified(e):
+    """True only for an electrical record that is not quarantined. Use this, not e['state'] == 'electrical'."""
+    return e.get('state') == 'electrical' and not e.get('quarantine')
+
+
+def state_label(e):
+    return QUARANTINE_LABEL if e.get('state') == 'electrical' and e.get('quarantine') else STATE_LABELS[e['state']]
 
 
 def now():
@@ -269,36 +280,67 @@ def add_connection(p, a, b, state, evidence, source='manual'):
         raise ValueError('Record evidence or reason')
     if source != 'manual' and state == 'electrical':
         raise ValueError('AI or imported proposals cannot be recorded as verified; record them as candidates')
+    if state == 'electrical':
+        raise ValueError('Record the link as a candidate (visual, inferred or unknown) first, then verify it with '
+                         'Change evidence state: linked unpowered readings or a documented source, and a named reviewer')
     if any({e['a'], e['b']} == {a, b} for e in p['connections']):
         raise ValueError('Connection already exists; remove or edit it first')
     e = {'id': new_id(), 'a': a, 'b': b, 'state': state, 'evidence': str(evidence), 'source': source,
-         'created': now(), 'history': []}
+         'created': now(), 'history': [], 'verification': None, 'quarantine': None}
     p['connections'].append(e)
     log(p, 'add_connection', f'{e["id"]} {a}-{b} {state} ({source}): {evidence}')
     return e['id']
 
 
-def set_connection_state(p, cid, state, evidence, measurement_ids=()):
+def set_connection_state(p, cid, state, evidence, measurement_ids=(), reviewer='', evidence_type=None, reference='',
+                         exception='', path_inspected=False):
     """Explicit, human-initiated reclassification with mandatory evidence.
 
-    measurement_ids link supporting readings; they must join the same two
-    endpoints, and only unpowered readings may support a verified link."""
+    measurement_ids link supporting readings between the same two endpoints.
+    Moving to 'electrical' (or re-verifying a quarantined record) goes through
+    verification.build_record(): structured evidence, unpowered resistance or
+    continuity readings within the policy, or a documented authoritative source,
+    plus a named reviewer. Nothing else can create verified connectivity."""
     e = find_connection(p, cid)
     if state not in STATES:
         raise ValueError('Invalid evidence state')
     if not str(evidence).strip():
         raise ValueError('Record the evidence for this change')
+    measurement_ids = [str(x) for x in measurement_ids]
     for mid in measurement_ids:
         m = find_measurement(p, mid)
         if {m['a'], m['b']} != {e['a'], e['b']}:
             raise ValueError('Linked measurement is between different endpoints')
-        if state == 'electrical' and m['power_state'] != 'unpowered':
-            raise ValueError('Only readings taken unpowered can support a verified connection')
-    if state == e['state']:
+        if m.get('retracted'):
+            raise ValueError(f'Reading {mid} was retracted and cannot be linked')
+    record = None
+    if state == 'electrical':
+        if evidence_type is None:
+            evidence_type = 'documentation' if str(reference).strip() and not measurement_ids else 'measurement'
+        record = verification.build_record(p, e['a'], e['b'], evidence_type, measurement_ids, reviewer, evidence, reference,
+                                           exception, path_inspected, time=now())
+    if state == e['state'] and not (state == 'electrical' and e.get('quarantine')):
         return
-    e['history'].append({'time': now(), 'from': e['state'], 'to': state, 'evidence': str(evidence), 'measurements': list(measurement_ids)})
-    log(p, 'set_connection_state', f'{cid} {e["a"]}-{e["b"]} {e["state"]} -> {state}: {evidence}')
+    h = {'time': now(), 'from': e['state'], 'to': state, 'evidence': str(evidence), 'measurements': list(measurement_ids)}
+    if record:
+        h['verification'] = record
+    if str(reviewer).strip():
+        h['reviewer'] = str(reviewer).strip()
+    was = 'quarantined' if e.get('quarantine') else e['state']
+    e['history'].append(h)
+    e['verification'] = record
+    e['quarantine'] = None
+    log(p, 'set_connection_state', f'{cid} {e["a"]}-{e["b"]} {was} -> {state}: {evidence}'
+        + (f' [{record["type"]}, reviewer {record["reviewer"]}, readings {",".join(measurement_ids) or "-"}]' if record else ''))
     e['state'] = state
+
+
+def quarantine_connection(p, e, reason):
+    """Take a verified record out of the verified graph without deleting or rewriting it."""
+    if e.get('quarantine'):
+        return
+    e['quarantine'] = {'time': now(), 'reason': str(reason)[:1000]}
+    log(p, 'quarantine_connection', f'{e["id"]} {e["a"]}-{e["b"]}: {reason}')
 
 
 def delete_connection(p, cid):
@@ -322,11 +364,30 @@ def _check_measurement(ends, a, b, mode, conditions, power_state, source):
 
 def add_measurement(p, a, b, mode, value, unit, conditions, power_state='unknown', instrument='', source='manual', raw=None):
     _check_measurement(set(endpoints(p)), a, b, mode, conditions, power_state, source)
-    m = dict(id=new_id(), a=a, b=b, mode=mode, value=finite(value), unit=str(unit), conditions=str(conditions), created=now(),
-             power_state=power_state, instrument=str(instrument), source=source, raw=raw)
+    value = finite(value)
+    verification.check_unit(mode, value, unit)
+    m = dict(id=new_id(), a=a, b=b, mode=mode, value=value, unit=str(unit).strip(), conditions=str(conditions), created=now(),
+             power_state=power_state, instrument=str(instrument), source=source, raw=raw, retracted=None)
     p['measurements'].append(m)
     log(p, 'add_measurement', f'{m["id"]} {a}-{b} {mode} {m["value"]} {unit} [{power_state}] ({source}); {conditions}')
     return m['id']
+
+
+def retract_measurement(p, mid, reason):
+    """Mark a reading as wrong (probe slipped, wrong pins, meter fault) without deleting it.
+
+    A retracted reading no longer counts as evidence; verified links that relied
+    on it are quarantined until they are re-verified."""
+    m = find_measurement(p, mid)
+    if not str(reason).strip():
+        raise ValueError('Give the reason for retracting this reading')
+    if m.get('retracted'):
+        raise ValueError('Reading already retracted')
+    m['retracted'] = {'time': now(), 'reason': str(reason).strip()}
+    log(p, 'retract_measurement', f'{mid} {m["a"]}-{m["b"]}: {reason}')
+    for e in p['connections']:
+        if is_verified(e) and mid in ((e.get('verification') or {}).get('measurements') or []):
+            quarantine_connection(p, e, f'supporting reading {mid} was retracted: {reason}')
 
 
 def find_measurement(p, mid):
@@ -526,12 +587,20 @@ def graph(p):
             a = parent[a]
         return a
     for e in p['connections']:
-        if e['state'] == 'electrical':
+        if is_verified(e):
             parent[root(e['a'])] = root(e['b'])
     conflicts = [e for e in p['connections'] if e['state'] == 'rejected' and root(e['a']) == root(e['b'])]
     if conflicts:
         c = conflicts[0]
         raise ValueError(f'Conflicting rejected connection inside verified net: {c["a"]} - {c["b"]} ({c["evidence"]})')
+    # A transitive join is only as good as its weakest link: an unpowered reading that shows an open
+    # circuit between two members of one verified net means at least one verified link is wrong.
+    opens = [m for m in p.get('measurements', []) if m['a'] in parent and m['b'] in parent
+             and root(m['a']) == root(m['b']) and verification.indicates_open(m)]
+    if opens:
+        m = opens[0]
+        raise ValueError(f'Conflicting reading inside verified net: {m["a"]} - {m["b"]} measured {m["value"]} {m["unit"]} unpowered '
+                         f'(reading {m["id"]}); re-measure the links of this net or retract the wrong reading')
     groups = defaultdict(list)
     for a in parent:
         groups[root(a)].append(a)
@@ -559,9 +628,17 @@ def verification_queue(p):
                       'check': 'Stop. Re-measure the links in this net unpowered and reconcile before adding more verified links.'})
     readings = defaultdict(list)
     for m in p['measurements']:
+        if m.get('retracted'):
+            continue
         readings[frozenset((m['a'], m['b']))].append(m)
     order = {'visual': 1, 'unknown': 2, 'inferred': 3}
     for e in p['connections']:
+        if e['state'] == 'electrical' and e.get('quarantine'):
+            items.append({'priority': 0.5, 'kind': 'quarantined', 'id': e['id'], 'a': e['a'], 'b': e['b'], 'state': e['state'], 'source': e['source'],
+                          'title': f"{e['a']} ↔ {e['b']} (quarantined verified link)", 'detail': e['quarantine']['reason'],
+                          'readings': [f"{m['mode']} {m['value']} {m['unit']} [{m['power_state']}]" for m in readings.get(frozenset((e['a'], e['b'])), [])],
+                          'check': 'Not part of any verified net until re-verified. Board unpowered and discharged: measure '
+                                   f"{e['a']} to {e['b']}, inspect the copper path, then re-verify with the reading and your name, or reclassify it."})
         if e['state'] in order:
             rs = readings.get(frozenset((e['a'], e['b'])), [])
             items.append({'priority': order[e['state']] + (0.5 if e['source'] in ('ai', 'vision') else 0), 'kind': 'connection', 'id': e['id'],
@@ -618,16 +695,16 @@ def erc(p):
                         'items': [a for a in members if a.startswith(ref + ':')]})
     meas = {m['id']: m for m in p['measurements']}
     for e in p['connections']:
-        if e['state'] != 'electrical':
+        if not is_verified(e):
+            if e['state'] == 'electrical':
+                out.append({'severity': 'warning', 'code': 'quarantined_link', 'items': [e['a'], e['b']],
+                            'message': f"{e['a']}-{e['b']} is quarantined and not in any net: {e['quarantine']['reason']}"})
             continue
-        for h in e.get('history', []):
-            for mid in h.get('measurements', []):
-                m = meas.get(mid)
-                if m and m['mode'] == 'resistance':
-                    ohms = m['value'] * OHM_SCALE.get(m['unit'].strip(), 1)
-                    if ohms > 5:
-                        out.append({'severity': 'warning', 'code': 'high_resistance_verified', 'items': [e['a'], e['b']],
-                                    'message': f"Verified link {e['a']}-{e['b']} is supported by a {m['value']} {m['unit']} reading; direct copper is usually well under 1 ohm"})
+        rec = e.get('verification') or {}
+        if rec.get('exception'):
+            out.append({'severity': 'warning', 'code': 'verified_by_exception', 'items': [e['a'], e['b']],
+                        'message': f"Verified link {e['a']}-{e['b']} relies on a reviewed exception ({rec['exception'][:120]}); "
+                                   "re-measure with a 4-wire or low-ohm method when possible"})
     verified = {a for v in nets.values() for a in v}
     for ref, c in p['parts'].items():
         ident = c.get('identification') or {}
@@ -645,11 +722,17 @@ def connectivity_report(p):
     nets = graph(p)
     verified = {a for v in nets.values() for a in v}
     by_state = {s: [] for s in STATES}
+    quarantined = []
     for e in p['connections']:
-        by_state[e['state']].append({k: e[k] for k in ('id', 'a', 'b', 'evidence', 'source')})
-    return {'verified_nets': nets, 'candidates_and_unknowns': by_state,
+        row = {k: e[k] for k in ('id', 'a', 'b', 'evidence', 'source')}
+        if e['state'] == 'electrical' and e.get('quarantine'):
+            quarantined.append(dict(row, reason=e['quarantine']['reason']))
+        else:
+            by_state[e['state']].append(row)
+    return {'verified_nets': nets, 'candidates_and_unknowns': by_state, 'quarantined': quarantined,
             'unresolved_endpoints': [a for a in endpoints(p) if a not in verified],
-            'note': 'Only electrical (verified) records form nets. Visual, inferred and unknown records are unverified.'}
+            'note': 'Only electrical (verified) records that meet the verification policy form nets. Visual, inferred and unknown '
+                    'records are unverified; quarantined records were verified before but their evidence does not hold.'}
 
 
 # --- schema validation & migration ---------------------------------------
@@ -693,9 +776,52 @@ def migrate(data):
         data.setdefault('diagnosis', [])
         data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 6 -> 7'})
         data['version'] = v = 7
+    if v == 7:
+        # Schema 8: structured verification records. Existing verified links keep their state and history but get no
+        # record; validate() then QUARANTINES them (out of the verified graph, listed for re-verification). Nothing is promoted.
+        for e in data.get('connections', []):
+            if isinstance(e, dict):
+                e.setdefault('verification', None); e.setdefault('quarantine', None)
+        for m in data.get('measurements', []):
+            if isinstance(m, dict):
+                m.setdefault('retracted', None)
+        data.setdefault('audit', []).append({'time': now(), 'action': 'migrate', 'detail': 'schema 7 -> 8 (verified links without a '
+                                             'structured verification record will be quarantined for re-verification)'})
+        data['version'] = v = 8
     if v != SCHEMA_VERSION:
         raise ValueError(f'Unsupported project version: {v!r}')
     return data
+
+
+def _check_history(e, meas):
+    """Structural check of a connection's state-change history: dict entries, known states, an unbroken
+    chain ending in the current state, and measurement references to existing readings between the same endpoints."""
+    hist = e.get('history', [])
+    if not isinstance(hist, list):
+        raise ValueError(f'Connection {e.get("id")}: history must be a list')
+    out = []
+    for i, h in enumerate(hist):
+        if not isinstance(h, dict) or h.get('from') not in STATES or h.get('to') not in STATES:
+            raise ValueError(f'Connection {e["id"]}: history entry {i + 1} is malformed (unknown or missing states)')
+        if i and out[-1]['to'] != h['from']:
+            raise ValueError(f'Connection {e["id"]}: history is broken at entry {i + 1} ({out[-1]["to"]} then {h["from"]} -> {h["to"]})')
+        if not str(h.get('evidence', '')).strip():
+            raise ValueError(f'Connection {e["id"]}: history entry {i + 1} has no evidence')
+        refs = h.get('measurements', [])
+        if not isinstance(refs, list):
+            raise ValueError(f'Connection {e["id"]}: history entry {i + 1} has malformed measurement references')
+        for mid in refs:
+            m = meas.get(mid)
+            if m is None:
+                raise ValueError(f'Connection {e["id"]}: history refers to unknown measurement {mid!r}')
+            if {m['a'], m['b']} != {e['a'], e['b']}:
+                raise ValueError(f'Connection {e["id"]}: history links measurement {mid} between different endpoints')
+        out.append(json.loads(json.dumps(h)))
+    if out and out[-1]['to'] != e['state']:
+        raise ValueError(f'Connection {e["id"]}: history ends in {out[-1]["to"]} but the record is {e["state"]}')
+    if out and e.get('source') != 'manual' and out[0]['from'] == 'electrical':
+        raise ValueError(f'Connection {e["id"]}: an AI/imported/vision record cannot start as verified')
+    return out
 
 
 def validate(p):
@@ -731,22 +857,53 @@ def validate(p):
         part['pin_names'] = {k: {'name': str(v['name']), 'citation': v.get('citation')} for k, v in names.items()}
         q['parts'][ref] = part
     ends, pairs, ids = set(endpoints(q)), set(), set()
+    mids = set()
+    for m in p['measurements']:
+        if not isinstance(m, dict) or not isinstance(m.get('id'), str) or not m['id'] or m['id'] in mids:
+            raise ValueError('Invalid or duplicate measurement id')
+        mids.add(m['id'])
+        _check_measurement(ends, m['a'], m['b'], m['mode'], m['conditions'], m['power_state'], m['source'])
+        ret = m.get('retracted')
+        if ret is not None and (not isinstance(ret, dict) or not str(ret.get('reason', '')).strip()):
+            raise ValueError('Invalid retraction record on a measurement')
+        q['measurements'].append({'id': str(m['id']), 'a': m['a'], 'b': m['b'], 'mode': str(m['mode']), 'value': finite(m['value']),
+                                  'unit': str(m['unit']), 'conditions': str(m['conditions']), 'created': m.get('created'),
+                                  'power_state': m['power_state'], 'instrument': str(m.get('instrument', '')), 'source': m['source'], 'raw': m.get('raw'),
+                                  'retracted': dict(ret) if ret else None})
+    meas = {m['id']: m for m in q['measurements']}
     for e in p['connections']:
+        if not isinstance(e, dict) or not isinstance(e.get('id'), str) or not e['id']:
+            raise ValueError('Invalid connection record')
         pair = frozenset((e['a'], e['b']))
         if e['a'] == e['b'] or not pair <= ends or e['state'] not in STATES or e.get('source') not in SOURCES or not str(e['evidence']).strip() or pair in pairs or e['id'] in ids:
             raise ValueError('Invalid connection record')
         if e['source'] != 'manual' and e['state'] == 'electrical' and not e.get('history'):
             raise ValueError('Unreviewed AI/imported connection marked verified')
+        history = _check_history(e, meas)
         pairs.add(pair); ids.add(e['id'])
-        q['connections'].append({'id': str(e['id']), 'a': e['a'], 'b': e['b'], 'state': e['state'], 'evidence': str(e['evidence']),
-                                 'source': e['source'], 'created': e.get('created'), 'history': list(e.get('history', []))})
-    for m in p['measurements']:
-        _check_measurement(ends, m['a'], m['b'], m['mode'], m['conditions'], m['power_state'], m['source'])
-        q['measurements'].append({'id': str(m['id']), 'a': m['a'], 'b': m['b'], 'mode': str(m['mode']), 'value': finite(m['value']),
-                                  'unit': str(m['unit']), 'conditions': str(m['conditions']), 'created': m.get('created'),
-                                  'power_state': m['power_state'], 'instrument': str(m.get('instrument', '')), 'source': m['source'], 'raw': m.get('raw')})
-    for key in ('images', 'image_meta', 'notes', 'ai_reviews', 'audit', 'calibration', 'registration'):
+        quarantine = e.get('quarantine')
+        if quarantine is not None and (not isinstance(quarantine, dict) or not str(quarantine.get('reason', '')).strip()):
+            raise ValueError('Invalid quarantine record')
+        rec = e.get('verification')
+        if rec is not None and not isinstance(rec, dict):
+            raise ValueError('Invalid verification record')
+        c = {'id': str(e['id']), 'a': e['a'], 'b': e['b'], 'state': e['state'], 'evidence': str(e['evidence']),
+             'source': e['source'], 'created': e.get('created'), 'history': history,
+             'verification': json.loads(json.dumps(rec)) if (rec and e['state'] == 'electrical') else None,
+             'quarantine': dict(quarantine) if (quarantine and e['state'] == 'electrical') else None}
+        if c['state'] == 'electrical' and not c['quarantine']:
+            last = history[-1] if history else None
+            why = verification.recheck(q, c)
+            if why is None and (not last or last.get('to') != 'electrical' or last.get('verification') != rec):
+                why = 'verification record does not match the record history'
+            if why:
+                quarantine_connection(q, c, why)
+        q['connections'].append(c)
+    for key in ('images', 'image_meta', 'notes', 'ai_reviews', 'calibration', 'registration'):
         q[key] = p.get(key, q[key])
+    if not isinstance(p.get('audit', []), list):
+        raise ValueError('Invalid notes, reviews or audit trail')
+    q['audit'] = list(p.get('audit', [])) + q['audit']  # quarantine notes made above follow the existing trail
     pids = set()
     for pr in p.get('proposals', []):
         if pr['id'] in pids or pr.get('kind') not in PROPOSAL_KINDS or pr.get('status') not in PROPOSAL_STATUSES or not isinstance(pr.get('data'), dict):
@@ -883,11 +1040,14 @@ def update_diagnosis(p, did, status=None, outcome=None, next_check=None, observa
 # --- persistence ----------------------------------------------------------
 
 def _atomic_write(path, text):
+    """Write a complete new file next to the target, flush it to disk, then atomically replace the target."""
     path = Path(path)
     fd, tmp = tempfile.mkstemp(prefix='.' + path.name + '.', suffix='.tmp', dir=path.parent)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
             f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -897,16 +1057,62 @@ def _atomic_write(path, text):
         raise
 
 
-def save(p, folder):
+class RevisionConflict(RuntimeError):
+    """project.json changed on disk since the caller loaded it (another window, the web UI or a script)."""
+
+    def __init__(self, expected, actual):
+        super().__init__('project.json was changed by another program after it was opened here; reload it '
+                         '(your unsaved changes can be kept as a separate copy) or choose to replace it')
+        self.expected, self.actual = expected, actual
+
+
+ANY_REVISION = object()  # save() without a compare-and-swap check (scripts, first save of a new folder)
+
+
+def project_lock(folder, timeout=30.0):
+    """OS-level lock shared by every Studio process that writes this project (desktop, web UI, CLI)."""
+    from . import locking
+    return locking.file_lock(Path(folder) / 'project.json', timeout=timeout)
+
+
+def save(p, folder, expected_revision=ANY_REVISION, lock_timeout=30.0):
+    """Validate and save atomically under the project lock. Returns the new revision.
+
+    expected_revision: the file_revision() the caller loaded (None = the file must not exist yet). If the file on
+    disk no longer has that revision, RevisionConflict is raised and nothing is written (compare-and-swap)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    _atomic_write(folder / 'project.json', json.dumps(validate(p), indent=2, ensure_ascii=False))
+    text = json.dumps(validate(p), indent=2, ensure_ascii=False)
+    with project_lock(folder, lock_timeout):
+        current = file_revision(folder)
+        if expected_revision is not ANY_REVISION and current != expected_revision:
+            raise RevisionConflict(expected_revision, current)
+        for stale in folder.glob('.project.json.*.tmp'):  # left by a crashed writer; we hold the lock, so none is live
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+        target = folder / 'project.json'
+        if target.is_file():
+            _atomic_write(folder / 'project.json.bak', target.read_text(encoding='utf-8'))
+        _atomic_write(target, text)
+        return file_revision(folder)
 
 
 def file_revision(folder):
     """SHA-256 of the saved project.json, or None. Used to detect edits by another program (web UI, second window)."""
     path = Path(folder) / 'project.json'
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
+def load_with_revision(folder):
+    """(project, revision) read consistently under the project lock."""
+    with project_lock(folder):
+        path = Path(folder) / 'project.json'
+        if path.stat().st_size > MAX_PROJECT_BYTES:
+            raise ValueError('project.json is larger than the supported limit')
+        raw = path.read_bytes()
+    return validate(json.loads(raw.decode('utf-8'))), hashlib.sha256(raw).hexdigest()
 
 
 def load(folder):
@@ -926,10 +1132,21 @@ def _csv_text(heads, rows):
     return '﻿' + b.getvalue()
 
 
-def export(p, folder, overwrite=False):
-    """Write verified exports atomically. Refuses to overwrite unless asked."""
+class ExportResult(dict):
+    """The verified nets (a dict, as before v0.12) plus what the bundle declares about itself."""
+    boardview_complete = True
+    boardview_omitted = 0
+    audit_ok = None
+    manifest = None
+
+
+def export(p, folder, overwrite=False, revision=None, boardview_mode='incomplete', run_kicad=False):
+    """Build every export in a staging folder, audit it against the verified graph, write a manifest with checksums,
+    then publish. Refuses to overwrite unless asked.
+
+    revision: the file_revision() of the saved project this export was made from (None = unsaved state; the manifest
+    then records only the content hash). boardview_mode 'complete' refuses an export that would omit any pin."""
     folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
     existing = [n for n in EXPORT_FILES if (folder / n).exists()]
     if existing and not overwrite:
         raise FileExistsError('Export folder already contains ' + ', '.join(existing) + '; choose an empty folder or confirm overwrite')
@@ -946,7 +1163,7 @@ def export(p, folder, overwrite=False):
                                       [[r, c['kind'], c['mark'], c['package'], ident(c, 'mpn'), ident(c, 'status') or 'unidentified', c['side'], c['x'], c['y'],
                                         ' '.join(c['pins']), ' '.join(f'{k}={pin_label(c, k)}' for k in c['pins'] if pin_label(c, k))] for r, c in p['parts'].items()])
     out['connections.csv'] = _csv_text(['id', 'a', 'b', 'state', 'state_label', 'source', 'evidence'],
-                                       [[e['id'], e['a'], e['b'], e['state'], STATE_LABELS[e['state']], e['source'], e['evidence']] for e in p['connections']])
+                                       [[e['id'], e['a'], e['b'], e['state'], state_label(e), e['source'], e['evidence']] for e in p['connections']])
     out['measurements.csv'] = _csv_text(['id', 'a', 'b', 'mode', 'value', 'unit', 'power_state', 'instrument', 'source', 'conditions'],
                                         [[m[k] for k in ['id', 'a', 'b', 'mode', 'value', 'unit', 'power_state', 'instrument', 'source', 'conditions']] for m in p['measurements']])
     # A readable net-labelled drawing; generic boxes do not assert component pin functions.
@@ -981,13 +1198,83 @@ def export(p, folder, overwrite=False):
             ET.SubElement(el, 'node', ref=r, pin=pin)
     out['verified.net'] = "<?xml version='1.0' encoding='utf-8'?>\n" + ET.tostring(root, encoding='unicode')
     out['project-snapshot.json'] = json.dumps(p, indent=2, ensure_ascii=False)
-    from . import kicad_sch, boardview
+    from . import kicad_sch, boardview, export_audit
     out['schematic.kicad_sch'] = kicad_sch.schematic(p, project_name='schematic')[0]
-    out['boardview.brd'] = boardview.export_brd(p)[0]
+    out['boardview.brd'], bv_manifest = boardview.export_brd(p, boardview_mode)
+    out['boardview-manifest.json'] = boardview.manifest_json(bv_manifest)
     out['erc-report.json'] = json.dumps(erc(p), indent=2, ensure_ascii=False)
     from . import report
     out['report.html'], an = report.build(p)
     out['analysis.json'] = json.dumps(an, indent=2, ensure_ascii=False)
-    for name in EXPORT_FILES:
-        _atomic_write(folder / name, out[name])
-    return nets
+    audit = export_audit.audit(p, out, run_kicad=run_kicad)
+    out['export-audit.json'] = json.dumps(audit, indent=2, ensure_ascii=False)
+    from . import __version__
+    content = json.dumps(p, sort_keys=True, ensure_ascii=False).encode('utf-8')
+    manifest = {'format': 'pcb-studio-export-bundle/1', 'studio_version': __version__, 'schema': SCHEMA_VERSION, 'created': now(),
+                'project_revision': revision, 'project_content_sha256': hashlib.sha256(content).hexdigest(),
+                'saved_state': revision is not None,
+                'source_photos': {s: (p['image_meta'].get(s) or {}).get('sha256') for s in p['images']},
+                'counts': {'verified_nets': len(nets), 'endpoints': len(endpoints(p)),
+                           'unresolved_endpoints': sum(1 for a in endpoints(p) if a not in lookup),
+                           'unverified_records': sum(1 for e in p['connections'] if not is_verified(e)),
+                           'quarantined_records': sum(1 for e in p['connections'] if e['state'] == 'electrical' and not is_verified(e))},
+                'boardview': {'mode': boardview_mode, 'complete': bv_manifest['complete'],
+                              'omitted_parts': len(bv_manifest['omitted_parts']), 'omitted_pins': len(bv_manifest['omitted_pins'])},
+                'validation': {'export_audit_ok': audit['ok'], 'failed_checks': [c['name'] for c in audit['checks'] if c['ok'] is False]},
+                'files': {n: {'sha256': hashlib.sha256(out[n].encode('utf-8')).hexdigest(), 'bytes': len(out[n].encode('utf-8'))}
+                          for n in EXPORT_FILES if n != 'export-manifest.json'},
+                'disclaimer': 'Exports contain verified (electrical) connectivity only and are not a manufacturing package.'}
+    out['export-manifest.json'] = json.dumps(manifest, indent=2, ensure_ascii=False)
+    _publish(folder, out)
+    res = ExportResult(nets)
+    res.boardview_complete = bv_manifest['complete']
+    res.boardview_omitted = len(bv_manifest['omitted_parts']) + len(bv_manifest['omitted_pins'])
+    res.audit_ok = audit['ok']
+    res.manifest = manifest
+    return res
+
+
+def _publish(folder, out):
+    """Write the bundle to a staging folder next to the target, then publish it.
+
+    A new or empty target folder is replaced by the staged folder in one rename (atomic). Otherwise each file is
+    replaced atomically and export-manifest.json is written LAST, so a bundle whose manifest checksums match is complete."""
+    folder = Path(folder)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix='.' + folder.name + '.staging-', dir=folder.parent))
+    try:
+        for name in EXPORT_FILES:
+            with open(stage / name, 'w', encoding='utf-8', newline='') as f:
+                f.write(out[name]); f.flush(); os.fsync(f.fileno())
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+        if not folder.exists():
+            os.replace(stage, folder)
+            return
+        for name in EXPORT_FILES:
+            if name != 'export-manifest.json':
+                os.replace(stage / name, folder / name)
+        os.replace(stage / 'export-manifest.json', folder / 'export-manifest.json')
+    finally:
+        if stage.exists():
+            import shutil
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def verify_export(folder):
+    """Re-check a published bundle: every file present with the checksum in export-manifest.json. Returns problems."""
+    folder = Path(folder)
+    try:
+        man = json.loads((folder / 'export-manifest.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError) as e:
+        return [f'export-manifest.json unreadable: {e}']
+    problems = []
+    for name, meta in man.get('files', {}).items():
+        path = folder / name
+        if not path.is_file():
+            problems.append(f'{name} missing')
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != meta['sha256']:
+            problems.append(f'{name} changed or incomplete (SHA-256 mismatch)')
+    if not man.get('validation', {}).get('export_audit_ok'):
+        problems.append('the export audit recorded failures: ' + ', '.join(man.get('validation', {}).get('failed_checks', [])))
+    return problems

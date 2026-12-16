@@ -117,6 +117,11 @@ class EvidenceRules(WebBase):
         self.assertEqual(st, 200)
         st, r, _ = self.act('set_connection_state', {'id': e['id'], 'state': 'electrical', 'evidence': 'beeped unpowered',
                                                        'measurement_ids': [m['result']]})
+        self.assertEqual(st, 400)  # v0.12: no reviewer and no path inspection -> refused by the same core policy
+        self.assertEqual(self.act('set_connection_state', {'id': e['id'], 'state': 'electrical', 'evidence': 'x',
+                                                           'measurement_ids': m['result']})[0], 400)  # wrong JSON type, not str()-ed
+        st, r, _ = self.act('set_connection_state', {'id': e['id'], 'state': 'electrical', 'evidence': '0.4 ohm unpowered, trace inspected',
+                                                       'measurement_ids': [m['result']], 'reviewer': 'web tech', 'path_inspected': True})
         self.assertEqual(st, 200)
         self.assertTrue(any({'R1:2', 'U1:3'} <= set(v) for v in r['project']['nets'].values()))
         audit = core.load(self.proj)['audit']

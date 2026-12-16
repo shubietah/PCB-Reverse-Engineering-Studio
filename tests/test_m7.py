@@ -2,6 +2,8 @@
 import json, os, shutil, tempfile, unittest
 from pathlib import Path
 from pcb_studio import core, training
+import sys as _sys; _sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))  # noqa: E702
+from _verify import verify, add_verified  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 try:
@@ -59,7 +61,7 @@ class Datasets(Base):
         b = self.demo('b'); p = core.load(b)
         e = next(x for x in p['connections'] if x['state'] == 'electrical')
         third = next(ep for ep in core.endpoints(p) if ep not in (e['a'], e['b']))
-        core.set_connection_state(p, core.add_connection(p, e['b'], third, 'visual', 'x'), 'electrical', 'beep')
+        verify(p, core.add_connection(p, e['b'], third, 'visual', 'x'))
         core.add_connection(p, e['a'], third, 'rejected', 'open'); core.save(p, b)
         self.assertRaises(ValueError, training.build_dataset, [{'folder': b, 'licence': 'CC0-1.0', 'family': 'f', 'source': 's'}], self.d / 'z', 'n')
 

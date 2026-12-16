@@ -2,6 +2,8 @@
 import json, os, tempfile, unittest
 from pathlib import Path
 from pcb_studio import core, kicad_sch, boardview, netlist
+import sys as _sys; _sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))  # noqa: E702
+from _verify import verify, add_verified  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 if os.environ.get('PCB_STUDIO_REQUIRE_KICAD') == '1' and not kicad_sch.kicad_cli():
@@ -15,7 +17,7 @@ def board():
     core.add_part(p, 'R1', 'resistor', '', 'front', .8, .3, ['1', '2'])
     for i, (ref, pin) in enumerate([('U1', '1'), ('U1', '2'), ('U1', '3'), ('C1', '1'), ('C1', '2'), ('R1', '1'), ('R1', '2')]):
         core.set_pin_position(p, ref, pin, [.1 + .1 * i, .4])
-    ok = lambda a, b: core.set_connection_state(p, core.add_connection(p, a, b, 'visual', 'trace'), 'electrical', 'continuity checked unpowered')
+    ok = lambda a, b: verify(p, core.add_connection(p, a, b, 'visual', 'trace'))
     ok('U1:1', 'C1:1'); ok('U1:2', 'R1:1')
     core.add_connection(p, 'U1:3', 'R1:2', 'inferred', 'guess')
     core.add_connection(p, 'C1:2', 'R1:2', 'visual', 'trace seen')
@@ -58,7 +60,7 @@ class Schematic(unittest.TestCase):
 
     def test_contradiction_blocks_schematic(self):
         p = board()
-        core.set_connection_state(p, core.add_connection(p, 'C1:1', 'R1:2', 'visual', 'x'), 'electrical', 'beeped')
+        verify(p, core.add_connection(p, 'C1:1', 'R1:2', 'visual', 'x'))
         core.add_connection(p, 'U1:1', 'R1:2', 'rejected', 'measured open')
         self.assertRaises(ValueError, kicad_sch.schematic, p)
 
@@ -66,9 +68,10 @@ class Schematic(unittest.TestCase):
 class Boardview(unittest.TestCase):
     def test_export_parse_round_trip(self):
         p = board()
-        text, info = boardview.export_brd(p)
-        self.assertEqual(info['parts'], 3); self.assertEqual(info['pins'], 7)
-        bv = boardview.parse_brd(text)
+        text, info = boardview.export_brd(p, 'complete')
+        self.assertEqual(len(info['parts']), 3); self.assertEqual(len(info['pins']), 7); self.assertTrue(info['complete'])
+        bv = boardview.parse_brd(text, info)
+        self.assertEqual(bv['pin_identity'], 'manifest')
         self.assertEqual([x['name'] for x in bv['parts']], list(p['parts']))
         self.assertTrue(kicad_sch.nets_equal(bv['nets'], core.graph(p)))  # UNRESOLVED_* nets are single-pin, never merged
         self.assertEqual(sum(1 for x in bv['parts'] for q in x['pins'] if q['net'].startswith('UNRESOLVED_')), 3)
@@ -77,14 +80,17 @@ class Boardview(unittest.TestCase):
 
     def test_demo_board_back_parts_mapped(self):
         p = core.load(ROOT / 'examples' / 'demo_board')
-        text, info = boardview.export_brd(p)
-        self.assertEqual(info['notes'], [])
-        self.assertEqual(info['parts'], len(p['parts']))
+        text, info = boardview.export_brd(p, 'complete')
+        self.assertEqual((info['omitted_parts'], info['omitted_pins']), ([], []))
+        self.assertEqual(len(info['parts']), len(p['parts']))
+        self.assertIsNotNone(info['registration']['rms_px'])
 
     def test_back_part_without_registration_omitted(self):
         p = board(); core.add_part(p, 'Q1', 'transistor', '', 'back', .5, .5, ['1', '2', '3'])
         _, info = boardview.export_brd(p)
-        self.assertEqual(info['parts'], 3); self.assertIn('Q1', info['notes'][0])
+        self.assertEqual(len(info['parts']), 3); self.assertFalse(info['complete'])
+        self.assertEqual([o['ref'] for o in info['omitted_parts']], ['Q1'])
+        self.assertRaises(ValueError, boardview.export_brd, p, 'complete')
 
     def test_malformed_input_rejected(self):
         self.assertRaises(ValueError, boardview.parse_brd, 'hello')
@@ -97,7 +103,7 @@ class Erc(unittest.TestCase):
         p = board()
         core.set_identification(p, 'U1', 'LDO-123')
         core.apply_pin_names(p, 'U1', [{'pin': '1', 'name': 'VIN'}, {'pin': '2', 'name': 'VOUT'}, {'pin': '3', 'name': 'GND'}])
-        core.set_connection_state(p, core.add_connection(p, 'U1:1', 'U1:3', 'visual', 'x'), 'electrical', 'beeped')
+        verify(p, core.add_connection(p, 'U1:1', 'U1:3', 'visual', 'x'))
         issues = core.erc(p)
         s2g = [i for i in issues if i['code'] == 'supply_to_ground']
         self.assertEqual(s2g[0]['severity'], 'warning')
@@ -105,22 +111,27 @@ class Erc(unittest.TestCase):
         core.confirm_identification(p, 'U1', 'marking matched')
         self.assertEqual(core.erc(p)[0]['code'], 'supply_to_ground'); self.assertEqual(core.erc(p)[0]['severity'], 'error')
 
-    def test_high_resistance_verified_link_flagged(self):
+    def test_high_resistance_refused_and_exception_flagged(self):
         p = board()
         cid = core.add_connection(p, 'C1:2', 'U1:3', 'visual', 'trace')
         m = core.add_measurement(p, 'C1:2', 'U1:3', 'resistance', 4.7, 'kΩ', 'unpowered, discharged', 'unpowered')
-        core.set_connection_state(p, cid, 'electrical', 'measured', [m])
-        self.assertIn('high_resistance_verified', {i['code'] for i in core.erc(p)})
-        m2 = core.add_measurement(p, 'R1:2', 'C1:2', 'resistance', 0.1, 'Ω', 'unpowered', 'unpowered')
-        core.set_connection_state(p, core.find_connection(p, [e['id'] for e in p['connections'] if {e['a'], e['b']} == {'C1:2', 'R1:2'}][0])['id'], 'electrical', 'measured', [m2])
-        self.assertEqual([i for i in core.erc(p) if i['code'] == 'high_resistance_verified' and 'R1:2' in i['items']], [])
+        self.assertRaises(ValueError, core.set_connection_state, p, cid, 'electrical', 'measured', [m], reviewer='t', path_inspected=True,
+                          exception='looks fine')  # 4.7 kΩ is never direct copper, exception or not
+        m3 = core.add_measurement(p, 'R1:1', 'U1:2', 'resistance', 4.7, 'Ω', 'unpowered, discharged', 'unpowered')
+        c3 = next(e['id'] for e in p['connections'] if {e['a'], e['b']} == {'R1:1', 'U1:2'})
+        core.set_connection_state(p, c3, 'visual', 're-check: long thin trace')
+        self.assertRaises(ValueError, core.set_connection_state, p, c3, 'electrical', 'measured', [m3], reviewer='t', path_inspected=True)
+        core.set_connection_state(p, c3, 'electrical', 'measured', [m3], reviewer='t', path_inspected=True,
+                                  exception='120 mm 0.15 mm trace; 2-wire meter, leads not nulled')
+        self.assertIn('verified_by_exception', {i['code'] for i in core.erc(p)})
+        self.assertEqual([i for i in core.erc(p) if i['code'] == 'verified_by_exception' and 'R1:2' in i['items']], [])
 
     def test_megaohm_scale(self):
         self.assertEqual(core.OHM_SCALE['MΩ'], 1e6)
 
     def test_contradiction_reported_not_raised(self):
         p = board()
-        core.set_connection_state(p, core.add_connection(p, 'C1:1', 'R1:2', 'visual', 'x'), 'electrical', 'beeped')
+        verify(p, core.add_connection(p, 'C1:1', 'R1:2', 'visual', 'x'))
         core.add_connection(p, 'U1:1', 'R1:2', 'rejected', 'open')
         self.assertEqual(core.erc(p)[0]['code'], 'contradiction')
 

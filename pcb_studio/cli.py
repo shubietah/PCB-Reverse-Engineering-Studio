@@ -14,18 +14,30 @@ def selftest(verbose=True):
         p = core.new_project('selftest')
         core.add_part(p, 'U1', 'regulator', 'X', 'front', .5, .5, ['1', '2', '3'])
         core.add_part(p, 'C1', 'capacitor', '', 'front', .2, .2, ['1', '2'])
+        p['image_meta']['front'] = {'sha256': None, 'width': 1000, 'height': 800, 'original_name': '', 'imported': None}
+        for ref, pins in (('U1', ('1', '2', '3')), ('C1', ('1', '2'))):
+            for i, pin in enumerate(pins):
+                core.set_pin_position(p, ref, pin, [0.1 + 0.1 * i, 0.2 if ref == 'U1' else 0.6])
         cid = core.add_connection(p, 'U1:1', 'C1:1', 'visual', 'trace')
-        core.set_connection_state(p, cid, 'electrical', 'selftest')
+        mid = core.add_measurement(p, 'U1:1', 'C1:1', 'resistance', 0.2, 'Ω', 'selftest fixture', 'unpowered', 'selftest')
+        try:
+            core.set_connection_state(p, cid, 'electrical', 'prose only')
+            raise AssertionError('verification without readings or reviewer was accepted')
+        except ValueError:
+            pass
+        core.set_connection_state(p, cid, 'electrical', 'selftest fixture reading', [mid], reviewer='selftest', path_inspected=True)
         core.add_connection(p, 'U1:2', 'C1:2', 'inferred', 'guess', source='ai')
-        core.save(p, d); q = core.load(d)
-        core.export(q, Path(d) / 'out')
+        core.save(p, d); q, rev = core.load_with_revision(d)
+        res = core.export(q, Path(d) / 'out', revision=rev)
         files = [n for n in core.EXPORT_FILES if (Path(d) / 'out' / n).is_file()]
         assert len(files) == len(core.EXPORT_FILES), set(core.EXPORT_FILES) - set(files)
+        assert res.audit_ok and not core.verify_export(Path(d) / 'out'), core.verify_export(Path(d) / 'out')
         assert core.graph(q) == {'N001': ['C1:1', 'U1:1']}, core.graph(q)
         text, _ = kicad_sch.schematic(q); assert text.count('(label ') == 2
-        assert boardview.parse_brd(boardview.export_brd(q)[0])['nets'] == {'N001': ['C1:1', 'U1:1']}
+        brd, man = boardview.export_brd(q, 'complete')
+        assert boardview.parse_brd(brd, man)['nets'] == {'N001': ['C1:1', 'U1:1']}
         assert analysis.analyse(q)['ok']
-        say(f'core, exports ({len(files)} files), KiCad schematic, boardview, analysis: OK')
+        say(f'core, verification gate, exports ({len(files)} files, audit OK), KiCad schematic, boardview, analysis: OK')
         from . import web
         import urllib.request
         srv = web.LocalServer(d); srv.start()

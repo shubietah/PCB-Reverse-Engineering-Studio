@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 8,
   "name": "Synthetic training board",
   "images": {
     "front": "front.png",
@@ -96,10 +96,94 @@
       "a": "C1:1",
       "b": "U1:1",
       "state": "electrical",
-      "evidence": "Synthetic test fixture only; not physical measurement",
+      "evidence": "Synthetic illustration: continuous trace visible on front photo",
       "source": "manual",
       "created": null,
-      "history": []
+      "history": [
+        {
+          "time": null,
+          "from": "visual",
+          "to": "electrical",
+          "evidence": "Synthetic test fixture only; not physical measurement",
+          "measurements": [
+            "demo-m1"
+          ],
+          "verification": {
+            "policy": "pcb-studio-verification/1",
+            "type": "measurement",
+            "endpoints": [
+              "C1:1",
+              "U1:1"
+            ],
+            "measurements": [
+              "demo-m1"
+            ],
+            "readings": [
+              {
+                "id": "demo-m1",
+                "mode": "resistance",
+                "value": 0.1,
+                "unit": "Ω",
+                "ohms": 0.1,
+                "kind": "ohms",
+                "power_state": "unpowered",
+                "instrument": "synthetic",
+                "source": "manual"
+              }
+            ],
+            "instrument": "synthetic",
+            "power_state": "unpowered",
+            "reviewer": "synthetic fixture (no human review)",
+            "time": null,
+            "justification": "Synthetic test fixture only; not physical measurement",
+            "reference": "",
+            "exception": "",
+            "path_inspected": true,
+            "thresholds_ohm": {
+              "direct_max": 1.0,
+              "exception_max": 10.0
+            }
+          },
+          "reviewer": "synthetic fixture (no human review)"
+        }
+      ],
+      "verification": {
+        "policy": "pcb-studio-verification/1",
+        "type": "measurement",
+        "endpoints": [
+          "C1:1",
+          "U1:1"
+        ],
+        "measurements": [
+          "demo-m1"
+        ],
+        "readings": [
+          {
+            "id": "demo-m1",
+            "mode": "resistance",
+            "value": 0.1,
+            "unit": "Ω",
+            "ohms": 0.1,
+            "kind": "ohms",
+            "power_state": "unpowered",
+            "instrument": "synthetic",
+            "source": "manual"
+          }
+        ],
+        "instrument": "synthetic",
+        "power_state": "unpowered",
+        "reviewer": "synthetic fixture (no human review)",
+        "time": null,
+        "justification": "Synthetic test fixture only; not physical measurement",
+        "reference": "",
+        "exception": "",
+        "path_inspected": true,
+        "thresholds_ohm": {
+          "direct_max": 1.0,
+          "exception_max": 10.0
+        }
+      },
+      "quarantine": null
     },
     {
       "id": "demo-c2",
@@ -109,7 +193,9 @@
       "evidence": "Synthetic illustration: continuous trace visible on front photo",
       "source": "manual",
       "created": null,
-      "history": []
+      "history": [],
+      "verification": null,
+      "quarantine": null
     },
     {
       "id": "demo-c3",
@@ -119,7 +205,9 @@
       "evidence": "Synthetic candidate: no visible trace; topology guess only",
       "source": "manual",
       "created": null,
-      "history": []
+      "history": [],
+      "verification": null,
+      "quarantine": null
     },
     {
       "id": "demo-c4",
@@ -129,10 +217,28 @@
       "evidence": "Synthetic example: path hidden under U1 body; not yet measured",
       "source": "manual",
       "created": null,
-      "history": []
+      "history": [],
+      "verification": null,
+      "quarantine": null
     }
   ],
-  "measurements": [],
+  "measurements": [
+    {
+      "id": "demo-m1",
+      "a": "C1:1",
+      "b": "U1:1",
+      "mode": "resistance",
+      "value": 0.1,
+      "unit": "Ω",
+      "conditions": "SYNTHETIC fixture value, not a physical measurement",
+      "created": null,
+      "power_state": "unpowered",
+      "instrument": "synthetic",
+      "source": "manual",
+      "raw": null,
+      "retracted": null
+    }
+  ],
   "notes": "Synthetic demo; all data illustrative. Not a real board or physical measurement.",
   "ai_reviews": [],
   "audit": [
@@ -261,5 +367,7 @@
       "rotation": 0,
       "mirror": false
     }
-  }
+  },
+  "proposals": [],
+  "diagnosis": []
 }

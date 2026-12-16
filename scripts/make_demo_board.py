@@ -88,7 +88,11 @@ def make_project(out, gt):
         core.add_part(p, ref, kind, '', 'front', *n((x, y)), list(pins))
         for pin, mm in pins.items():
             core.set_pin_position(p, ref, pin, n(mm))
-    core.add_connection(p, 'C1:1', 'U1:1', 'electrical', 'Synthetic test fixture only; not physical measurement')
+    cid = core.add_connection(p, 'C1:1', 'U1:1', 'visual', 'Synthetic illustration: continuous trace visible on front photo')
+    mid = core.add_measurement(p, 'C1:1', 'U1:1', 'resistance', 0.1, 'Ω', 'SYNTHETIC fixture value, not a physical measurement', 'unpowered', 'synthetic')
+    p['measurements'][-1]['id'] = mid = 'demo-m1'; p['measurements'][-1]['created'] = None
+    core.set_connection_state(p, cid, 'electrical', 'Synthetic test fixture only; not physical measurement', [mid],
+                              reviewer='synthetic fixture (no human review)', path_inspected=True)
     core.add_connection(p, 'U1:2', 'R1:1', 'visual', 'Synthetic illustration: continuous trace visible on front photo')
     core.add_connection(p, 'C1:2', 'R1:2', 'inferred', 'Synthetic candidate: no visible trace; topology guess only')
     core.add_connection(p, 'U1:3', 'C1:2', 'unknown', 'Synthetic example: path hidden under U1 body; not yet measured')
@@ -101,6 +105,10 @@ def make_project(out, gt):
     p['audit'] = [{'time': None, 'action': 'generated', 'detail': 'scripts/make_demo_board.py'}]
     for e in p['connections']:
         e['created'] = None
+        for h in e['history']:
+            h['time'] = None
+        if e['verification']:
+            e['verification']['time'] = None  # the same record object is referenced from the history entry
     p['image_meta']['front']['imported'] = p['image_meta']['back']['imported'] = None
     p['registration']['time'] = None; p['calibration']['front']['time'] = None
     ids = {}
