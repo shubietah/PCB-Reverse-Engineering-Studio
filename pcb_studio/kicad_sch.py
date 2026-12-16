@@ -113,8 +113,8 @@ def schematic(p, title=None, project_name='pcb-studio'):
             just = 'right bottom' if side == 'L' else 'left bottom'
             body.append(f'(label {_q(n)} (at {_fmt(ex)} {_fmt(cy)} 0) (fields_autoplaced) (effects (font (size 1.27 1.27)) (justify {just})) (uuid {_u(su + ":l:" + pin)}))')
         x += col_w
-    cands = [e for e in p['connections'] if e['state'] != 'electrical']
-    note = ['UNVERIFIED RECORDS (not connected in this schematic):'] + [f"{e['a']} - {e['b']}: {core.STATE_LABELS[e['state']]}" for e in cands[:60]]
+    cands = [e for e in p['connections'] if not core.is_verified(e)]
+    note = ['UNVERIFIED RECORDS (not connected in this schematic):'] + [f"{e['a']} - {e['b']}: {core.state_label(e)}" for e in cands[:60]]
     if len(cands) > 60:
         note.append(f'... {len(cands) - 60} more (see connectivity-report.json)')
     note.append('Unconnected pins are UNRESOLVED (unknown), not "no connect". Generic symbols: pin names only where identified (? = candidate).')

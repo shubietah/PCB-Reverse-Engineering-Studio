@@ -117,6 +117,11 @@ class EvidenceRules(WebBase):
         self.assertEqual(st, 200)
         st, r, _ = self.act('set_connection_state', {'id': e['id'], 'state': 'electrical', 'evidence': 'beeped unpowered',
                                                        'measurement_ids': [m['result']]})
+        self.assertEqual(st, 400)  # v0.12: no reviewer and no path inspection -> refused by the same core policy
+        self.assertEqual(self.act('set_connection_state', {'id': e['id'], 'state': 'electrical', 'evidence': 'x',
+                                                           'measurement_ids': m['result']})[0], 400)  # wrong JSON type, not str()-ed
+        st, r, _ = self.act('set_connection_state', {'id': e['id'], 'state': 'electrical', 'evidence': '0.4 ohm unpowered, trace inspected',
+                                                       'measurement_ids': [m['result']], 'reviewer': 'web tech', 'path_inspected': True})
         self.assertEqual(st, 200)
         self.assertTrue(any({'R1:2', 'U1:3'} <= set(v) for v in r['project']['nets'].values()))
         audit = core.load(self.proj)['audit']
@@ -179,3 +184,24 @@ class SingleProjectFolder(WebBase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class IntegrityV012(WebBase):
+    """v0.12: retraction quarantines through the API, exports name their revision, stale exports are refused."""
+
+    def test_retract_quarantines_and_export_records_revision(self):
+        s = self.state()
+        m = next(x for x in s['measurements'] if x['id'] == 'demo-m1')
+        self.assertEqual(self.act('retract_measurement', {'id': m['id'], 'reason': ' '})[0], 400)
+        st, r, _ = self.act('retract_measurement', {'id': m['id'], 'reason': 'synthetic: probe slipped'})
+        self.assertEqual(st, 200)
+        c = next(x for x in r['project']['connections'] if x['id'] == 'demo-c1')
+        self.assertTrue(c['quarantine']); self.assertIn('quarantined', c['label']); self.assertEqual(r['project']['nets'], {})
+        self.assertEqual(r['project']['queue'][0]['kind'], 'quarantined')
+        rev = r['project']['rev']
+        st, _, _ = self.req('POST', f'/api/v1/projects/{self.pid}/export', {'rev': 'stale'})
+        self.assertEqual(st, 409)
+        st, out, _ = self.req('POST', f'/api/v1/projects/{self.pid}/export', {'rev': rev})
+        self.assertEqual(st, 200); self.assertEqual(out['revision'], rev); self.assertTrue(out['audit_ok'])
+        man = json.loads((self.proj / 'exports' / 'export-manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(man['project_revision'], rev); self.assertEqual(man['counts']['quarantined_records'], 1)

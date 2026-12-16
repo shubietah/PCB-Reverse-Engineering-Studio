@@ -26,21 +26,55 @@ class GuiSmoke(unittest.TestCase):
         if self.s.kb: self.s.kb.close()
         self.s.dirty = False; self.s.destroy(); self.tmp.cleanup()
         os.environ.pop('PCB_STUDIO_KB', None)
+        # Collect Tk objects (dialog variables, closures) here on the main thread. Otherwise a later garbage
+        # collection may run them on a web-server thread of another test and abort Tcl ("wrong thread").
+        import gc; gc.collect()
 
     def test_save_does_not_silently_replace_changes_made_elsewhere(self):
         from unittest import mock
         from pcb_studio import core
         other = core.load(self.folder); other['notes'] = 'edited in the web UI'; core.save(other, self.folder)
         self.s.p['notes'] = 'edited on the desktop'; self.s.dirty = True
-        with mock.patch('pcb_studio.app.messagebox.askyesno', return_value=False) as ask:
+        with mock.patch('pcb_studio.app.messagebox.askyesnocancel', return_value=None) as ask:  # Cancel
             self.assertFalse(self.s.save())
         ask.assert_called_once()
         self.assertEqual(core.load(self.folder)['notes'], 'edited in the web UI')
-        with mock.patch('pcb_studio.app.messagebox.askyesno', return_value=True):
+        with mock.patch('pcb_studio.app.messagebox.askyesnocancel', return_value=True):  # Yes: replace
             self.assertTrue(self.s.save())
         self.assertEqual(core.load(self.folder)['notes'], 'edited on the desktop')
-        with mock.patch('pcb_studio.app.messagebox.askyesno') as ask:  # our own last save is not "elsewhere"
+        with mock.patch('pcb_studio.app.messagebox.askyesnocancel') as ask:  # our own last save is not "elsewhere"
             self.assertTrue(self.s.save()); ask.assert_not_called()
+        # No: keep the desktop version as a conflict copy and reload what is on disk (nothing is lost)
+        other = core.load(self.folder); other['notes'] = 'second web edit'; core.save(other, self.folder)
+        self.s.p['notes'] = 'second desktop edit'; self.s.dirty = True
+        with mock.patch('pcb_studio.app.messagebox.askyesnocancel', return_value=False), mock.patch('pcb_studio.app.messagebox.showinfo'):
+            self.assertFalse(self.s.save())
+        self.assertEqual(self.s.p['notes'], 'second web edit')
+        copies = list(self.folder.glob('project.conflict-*.json'))
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(json.loads(copies[0].read_text(encoding='utf-8'))['notes'], 'second desktop edit')
+
+    def test_verification_dialog_enforces_policy_and_retraction_quarantines(self):
+        from unittest import mock
+        from pcb_studio import core
+        e = next(c for c in self.s.p['connections'] if c['state'] == 'visual')
+        mid = core.add_measurement(self.s.p, e['a'], e['b'], 'resistance', 0.2, 'Ω', 'synthetic', 'unpowered'); self.s.refresh()
+        self.s.change_state(e['id']); w = self.s._last_dialog; v = w._vars
+        v['state'].set('electrical'); v['evidence'].set('0.2 ohm unpowered'); v['readings'].selection_set(0)
+        with mock.patch('pcb_studio.app.messagebox.askyesno', return_value=True), mock.patch('pcb_studio.app.messagebox.showerror') as err:
+            w._commit()  # no reviewer, no path inspection
+        err.assert_called_once(); self.assertEqual(core.find_connection(self.s.p, e['id'])['state'], 'visual')
+        v['reviewer'].set('GUI tester'); v['inspected'].set(True)
+        with mock.patch('pcb_studio.app.messagebox.askyesno', return_value=True):
+            w._commit()
+        self.s.update()
+        self.assertTrue(core.is_verified(core.find_connection(self.s.p, e['id'])))
+        self.assertIn(e['a'], {a for n in core.graph(self.s.p).values() for a in n})
+        self.s.meas.selection_set(mid)
+        with mock.patch.object(self.s, 'askstr', return_value='probe slipped'):
+            self.s.retract_measurement()
+        self.assertTrue(core.find_connection(self.s.p, e['id'])['quarantine'])
+        self.assertIn('quarantined', self.s.net_tree.item(e['id'], 'values')[0])
 
     def test_open_in_browser_serves_this_project(self):
         from unittest import mock

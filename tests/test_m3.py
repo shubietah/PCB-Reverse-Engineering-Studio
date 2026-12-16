@@ -2,6 +2,8 @@
 import json, tempfile, unittest
 from pathlib import Path
 from pcb_studio import core, netlist, instruments
+import sys as _sys; _sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))  # noqa: E702
+from _verify import verify, add_verified  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 try:
@@ -34,7 +36,8 @@ class MeasurementSafety(unittest.TestCase):
         self.assertRaises(ValueError, core.set_connection_state, p, cid, 'electrical', 'ok', [unknown])
         self.assertRaises(ValueError, core.set_connection_state, p, cid, 'electrical', 'ok', [other])
         good = core.add_measurement(p, 'U1:1', 'R1:1', 'resistance', 0.2, 'ohm', 'discharged, 2-wire', 'unpowered', 'Meter X')
-        core.set_connection_state(p, cid, 'electrical', '0.2 ohm unpowered + continuous trace inspected', [good])
+        self.assertRaises(ValueError, core.set_connection_state, p, cid, 'electrical', 'ok', [good])  # no reviewer / inspection
+        core.set_connection_state(p, cid, 'electrical', '0.2 ohm unpowered + continuous trace inspected', [good], reviewer='tech', path_inspected=True)
         self.assertEqual(core.find_connection(p, cid)['history'][-1]['measurements'], [good])
         self.assertEqual(core.validate(p)['measurements'][-1]['instrument'], 'Meter X')
 
@@ -57,10 +60,10 @@ class Queue(unittest.TestCase):
         kinds = [(i['kind'], i.get('state')) for i in core.verification_queue(p)]
         self.assertEqual(kinds[:3], [('connection', 'visual'), ('connection', 'unknown'), ('connection', 'inferred')])
         self.assertEqual(kinds[3:], [])  # no located pins -> no unresolved-pin items
-        core.add_connection(p, 'R1:1', 'C1:2', 'electrical', 'm'); core.add_connection(p, 'C1:2', 'U1:1', 'electrical', 'm')
+        add_verified(p, 'R1:1', 'C1:2'); add_verified(p, 'C1:2', 'U1:1')
         core.set_connection_state(p, core.add_connection(p, 'C1:1', 'C1:2', 'visual', 'x'), 'visual', 'x')
         core.add_connection(p, 'R1:1', 'U1:2', 'rejected', 'open circuit')
-        core.add_connection(p, 'U1:1', 'U1:2', 'electrical', 'm')
+        add_verified(p, 'U1:1', 'U1:2')
         q = core.verification_queue(p)
         self.assertEqual(q[0]['kind'], 'contradiction')
         self.assertIn('unpowered', q[1]['check'])
@@ -78,7 +81,7 @@ class Cad(unittest.TestCase):
 
     def test_false_join_detected_and_xml_round_trip(self):
         p = project()
-        core.add_connection(p, 'R1:1', 'U1:1', 'electrical', 'm'); core.add_connection(p, 'U1:1', 'C1:1', 'electrical', 'm')
+        add_verified(p, 'R1:1', 'U1:1'); add_verified(p, 'U1:1', 'C1:1')
         with tempfile.TemporaryDirectory() as d:
             core.export(p, d)
             ours = netlist.parse((Path(d) / 'verified.net').read_text(encoding='utf-8'))

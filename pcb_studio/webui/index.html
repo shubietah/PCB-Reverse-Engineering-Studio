@@ -60,6 +60,14 @@
         <label>New class <select name="state" class="states"></select></label>
         <label>Evidence for the change <input name="evidence" required maxlength="2000"></label>
         <label>Supporting readings <select name="measurement_ids" multiple size="3"></select></label>
+        <fieldset class="verify"><legend>Only for verified (electrical)</legend>
+          <label>Basis <select name="evidence_type"><option value="measurement">unpowered resistance / continuity readings</option>
+            <option value="documentation">authoritative document (authorized CAD netlist, manufacturer schematic)</option></select></label>
+          <label>Reviewer <input name="reviewer" maxlength="200" autocomplete="name"></label>
+          <label>Document reference <input name="reference" maxlength="500" placeholder="title, revision, page or file SHA-256"></label>
+          <label>Reviewed exception <input name="exception" maxlength="1000" placeholder="only if a reading is between 1 and 10 Ω or a tone without a value"></label>
+          <label><input type="checkbox" name="path_inspected"> I inspected the copper path; it does not pass through a component (zero-ohm link, fuse, inductor, resistor)</label>
+        </fieldset>
         <div class="row"><button>Save change</button> <button type="button" id="reclass-cancel">Cancel</button></div>
       </form>
     </div>
@@ -78,7 +86,7 @@
         <button>Record</button>
       </form>
       <h2>Readings</h2>
-      <table><thead><tr><th>From</th><th>To</th><th>Mode</th><th>Value</th><th>Power</th><th>Conditions</th></tr></thead><tbody id="meas"></tbody></table>
+      <table><thead><tr><th>From</th><th>To</th><th>Mode</th><th>Value</th><th>Power</th><th>Conditions</th><th></th></tr></thead><tbody id="meas"></tbody></table>
     </div>
 
     <div class="tab" id="tab-ai" hidden>

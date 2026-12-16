@@ -50,3 +50,7 @@ tr.sel td{background:#fff8d8}
 .pill.unknown{background:var(--unknown)}.pill.rejected{background:var(--rejected)}
 pre{white-space:pre-wrap;background:#f3f7f5;padding:8px;border-radius:6px;max-height:420px;overflow:auto}
 footer{padding:4px 14px 14px;font-size:12px}
+.pill.quarantined{background:#b36b00}
+#canvas line.quarantined{stroke:#b36b00;stroke-width:2;stroke-dasharray:2 4}
+tr.retracted td{text-decoration:line-through;opacity:.7}
+fieldset.verify{border:1px solid #ccc;margin:.5em 0}

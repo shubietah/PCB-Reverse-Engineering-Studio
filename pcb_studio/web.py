@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, unquote
 
-from . import __version__, core, analysis, report, proposals
+from . import __version__, core, analysis, report, proposals, verification
 
 API = 'v1'
 MAX_BODY = 1024 * 1024
@@ -45,24 +45,44 @@ def is_loopback(host):
 # unchanged (evidence required, AI/import never created verified, unpowered-only readings, ...).
 
 def _s(a, k, default=None, required=True):
+    """A required scalar argument. Browsers send JSON: objects and lists are refused instead of being str()-ed."""
     v = a.get(k, default)
     if v is None and required:
         raise ApiError(400, f'missing argument: {k}')
+    if isinstance(v, (dict, list)):
+        raise ApiError(400, f'argument {k} must be a string or number')
+    return v
+
+
+def _ids(a, k):
+    v = a.get(k) or []
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v) or len(v) > 50:
+        raise ApiError(400, f'{k} must be a list of ids')
+    return tuple(v)
+
+
+def _bool(a, k):
+    v = a.get(k, False)
+    if not isinstance(v, bool):
+        raise ApiError(400, f'{k} must be true or false')
     return v
 
 
 ACTIONS = {
     'add_connection': (('a', 'b', 'state', 'evidence'),
                        lambda p, a: core.add_connection(p, _s(a, 'a'), _s(a, 'b'), _s(a, 'state'), _s(a, 'evidence'), source='manual')),
-    'set_connection_state': (('id', 'state', 'evidence', 'measurement_ids?'),
-                             lambda p, a: core.set_connection_state(p, _s(a, 'id'), _s(a, 'state'), _s(a, 'evidence'),
-                                                                    tuple(a.get('measurement_ids') or ()))),
+    'set_connection_state': (('id', 'state', 'evidence', 'measurement_ids?', 'reviewer?', 'evidence_type?', 'reference?', 'exception?', 'path_inspected?'),
+                             lambda p, a: core.set_connection_state(p, _s(a, 'id'), _s(a, 'state'), _s(a, 'evidence'), _ids(a, 'measurement_ids'),
+                                                                    reviewer=str(_s(a, 'reviewer', '')), evidence_type=_s(a, 'evidence_type', required=False),
+                                                                    reference=str(_s(a, 'reference', '')), exception=str(_s(a, 'exception', '')),
+                                                                    path_inspected=_bool(a, 'path_inspected'))),
+    'retract_measurement': (('id', 'reason'), lambda p, a: core.retract_measurement(p, _s(a, 'id'), str(_s(a, 'reason')))),
     'delete_connection': (('id',), lambda p, a: core.delete_connection(p, _s(a, 'id'))),
     'add_measurement': (('a', 'b', 'mode', 'value', 'unit', 'conditions', 'power_state', 'instrument?'),
                         lambda p, a: core.add_measurement(p, _s(a, 'a'), _s(a, 'b'), _s(a, 'mode'), float(_s(a, 'value')), _s(a, 'unit'),
                                                           _s(a, 'conditions'), _s(a, 'power_state'), a.get('instrument', ''), source='manual')),
     'decide_proposal': (('id', 'accept', 'note?'),
-                        lambda p, a: core.decide_proposal(p, _s(a, 'id'), bool(_s(a, 'accept')), a.get('note', ''))),
+                        lambda p, a: core.decide_proposal(p, _s(a, 'id'), _bool(a, 'accept'), str(_s(a, 'note', '')))),
     'add_part': (('ref', 'kind', 'mark', 'side', 'x', 'y', 'pins'),
                  lambda p, a: core.add_part(p, _s(a, 'ref'), _s(a, 'kind'), _s(a, 'mark'), _s(a, 'side'), float(_s(a, 'x')), float(_s(a, 'y')),
                                             [str(x) for x in _s(a, 'pins')])),
@@ -104,8 +124,7 @@ class Workspace:
 
     def state(self, pid):
         f = self.folder(pid)
-        rev = core.file_revision(f)
-        p = core.load(f)
+        p, rev = core.load_with_revision(f)  # read under the project lock: project and revision always match
         return f, p, rev
 
 
@@ -136,7 +155,7 @@ def overlay(p):
             (ra, pa), (rb, pb) = e['a'].split(':', 1), e['b'].split(':', 1)
             a, b = pos(ra, pa, side), pos(rb, pb, side)
             if a and b:
-                lines.append({'id': e['id'], 'state': e['state'], 'x1': a[0], 'y1': a[1], 'x2': b[0], 'y2': b[1]})
+                lines.append({'id': e['id'], 'state': 'quarantined' if e['state'] == 'electrical' and e.get('quarantine') else e['state'], 'x1': a[0], 'y1': a[1], 'x2': b[0], 'y2': b[1]})
         out[side] = {'parts': parts, 'lines': lines, 'has_image': bool(p['images'].get(side)), 'size': size}
     return out
 
@@ -147,7 +166,7 @@ def project_view(pid, folder, p, rev):
     except ValueError as e:
         nets, contradiction = {}, str(e)
     return {'id': pid, 'rev': rev, 'name': p['name'], 'schema': p['version'],
-            'parts': p['parts'], 'connections': p['connections'], 'measurements': p['measurements'],
+            'parts': p['parts'], 'connections': [dict(e, label=core.state_label(e)) for e in p['connections']], 'measurements': p['measurements'],
             'proposals': [dict(pr, description=proposals.describe(pr), evidence=pr['data'].get('evidence') or pr['data'].get('reason') or '') for pr in p['proposals']], 'diagnosis': p['diagnosis'], 'notes': p['notes'],
             'endpoints': core.endpoints(p), 'nets': nets, 'contradiction': contradiction,
             'unresolved': [a for a in core.endpoints(p) if a not in {x for v in nets.values() for x in v}],
@@ -157,14 +176,17 @@ def project_view(pid, folder, p, rev):
 
 def api_schema():
     return {'api': API, 'version': __version__, 'schema': core.SCHEMA_VERSION,
-            'states': {s: core.STATE_LABELS[s] for s in core.STATES}, 'measurement_modes': core.MEASUREMENT_MODES,
+            'states': {s: core.STATE_LABELS[s] for s in core.STATES}, 'quarantined': core.QUARANTINE_LABEL,
+            'verification_policy': {'policy': verification.POLICY, 'direct_max_ohm': verification.DIRECT_MAX_OHMS,
+                                    'exception_max_ohm': verification.EXCEPTION_MAX_OHMS, 'evidence_types': verification.EVIDENCE_TYPES}, 'measurement_modes': core.MEASUREMENT_MODES,
             'power_states': core.POWER_STATES, 'sides': core.SIDES,
             'actions': {k: list(v[0]) for k, v in ACTIONS.items()},
             'endpoints': ['GET /api/v1/info', 'GET /api/v1/projects', 'GET /api/v1/projects/{id}',
                           'GET /api/v1/projects/{id}/image/{side}', 'GET /api/v1/projects/{id}/analysis',
                           'GET /api/v1/projects/{id}/report', 'POST /api/v1/projects/{id}/action {rev, action, args}',
                           'POST /api/v1/projects/{id}/export {overwrite}'],
-            'rules': ['Only electrical (verified) records form nets.', 'Web actions are recorded with source "manual".',
+            'rules': ['Only electrical (verified) records that meet the verification policy form nets.',
+                      'Verifying needs linked unpowered readings or a documented source, a reviewer and a path-inspection confirmation.', 'Web actions are recorded with source "manual".',
                       'AI proposals are accepted only as unverified candidates.',
                       'Writes need the current rev; a stale rev returns 409 and changes nothing.']}
 
@@ -318,16 +340,24 @@ def make_handler(ws, token, port_ref):
                         raise ApiError(409, 'the project changed on disk (another window or the desktop app); reload and try again')
                     result = ACTIONS[name][1](p, args)
                     core.log(p, 'web_action', name)
-                    core.save(p, f)
+                    try:  # compare-and-swap under the OS-level project lock shared with the desktop app
+                        core.save(p, f, expected_revision=rev)
+                    except core.RevisionConflict:
+                        raise ApiError(409, 'the project changed on disk (another window or the desktop app); reload and try again')
                     f, p, rev = ws.state(pid)
                 return self._send(200, {'result': result, 'project': project_view(pid, f, p, rev)})
             if method == 'POST' and rest == ['export']:
                 data = self._body()
+                if 'rev' in data and data['rev'] is not None and not isinstance(data['rev'], str):
+                    raise ApiError(400, 'rev must be a string')
                 with ws.lock:
-                    f, p, _ = ws.state(pid)
+                    f, p, rev = ws.state(pid)
+                    if data.get('rev') and data['rev'] != rev:
+                        raise ApiError(409, 'the project changed on disk since this page loaded it; reload before exporting')
                     out = f / 'exports'
-                    core.export(p, out, overwrite=bool(data.get('overwrite')))
-                return self._send(200, {'folder': str(out), 'files': list(core.EXPORT_FILES)})
+                    summary = core.export(p, out, overwrite=bool(data.get('overwrite')), revision=rev)
+                return self._send(200, {'folder': str(out), 'files': list(core.EXPORT_FILES), 'revision': rev,
+                                        'audit_ok': getattr(summary, 'audit_ok', None)})
             raise ApiError(404, 'not found')
 
     return Handler

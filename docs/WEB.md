@@ -38,6 +38,7 @@ The page asks for confirmation before you record a link as verified.
 **Desktop and browser together.** Both edit the same `project.json`:
 - Each browser write must carry the file's current revision (its SHA-256). If the file changed in the meantime, the write is refused with 409, nothing is saved, and the page reloads.
 - The desktop app now remembers the revision it opened. Before overwriting a file changed by another program, it asks first.
+- Since v0.12 the check and the write happen together under an OS-level lock shared by every Studio process (compare-and-swap), so two writers can no longer both pass the check and overwrite each other.
 
 ## Security model
 
@@ -67,11 +68,12 @@ Every call needs the `X-PCB-Token` header. Responses are JSON unless noted. `{id
 | `GET /api/v1/projects/{id}/analysis` | `analysis.analyse()` output and its text summary |
 | `GET /api/v1/projects/{id}/report` | The HTML engineering report (`text/html`, sandboxed) |
 | `POST /api/v1/projects/{id}/action` | Body `{"rev": "<sha256>", "action": "<name>", "args": {…}}`. Returns `{"result", "project"}`. 409 if `rev` is stale |
-| `POST /api/v1/projects/{id}/export` | Body `{"overwrite": false}`. Writes all export files to `<project>/exports`. 409 with `needs_overwrite` if files exist |
+| `POST /api/v1/projects/{id}/export` | Body `{"overwrite": false, "rev": "<sha256>"}`. Writes all export files (with export-audit.json and export-manifest.json) to `<project>/exports`, from the revision given; 409 if `rev` is stale or files exist. Returns `revision` and `audit_ok` |
 
 The actions, each a direct call to the core function of the same name:
 - `add_connection(a, b, state, evidence)`
-- `set_connection_state(id, state, evidence, measurement_ids?)`
+- `set_connection_state(id, state, evidence, measurement_ids?, reviewer?, evidence_type?, reference?, exception?, path_inspected?)` — verification follows docs/VERIFICATION.md §4; `measurement_ids` must be a list of strings and `path_inspected` a boolean
+- `retract_measurement(id, reason)`
 - `delete_connection(id)`
 - `add_measurement(a, b, mode, value, unit, conditions, power_state, instrument?)`
 - `decide_proposal(id, accept, note?)`
@@ -79,7 +81,7 @@ The actions, each a direct call to the core function of the same name:
 - `move_part(ref, x, y)`
 - `set_notes(notes)`
 
-The API uses the project schema (v7) unchanged. A future hosted port could reuse these endpoints over the same core. It would first need real authentication, per-user storage, upload limits and a privacy review. None of that is built, and none of it is planned without a new owner decision.
+The API uses the project schema (v8 since v0.12). A future hosted port could reuse these endpoints over the same core. It would first need real authentication, per-user storage, upload limits and a privacy review. None of that is built, and none of it is planned without a new owner decision.
 
 ## Tests
 

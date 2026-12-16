@@ -1,6 +1,8 @@
 import unittest,tempfile,json
 from pathlib import Path
 from pcb_studio import core,ai
+import sys as _sys; _sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))  # noqa: E702
+from _verify import verify, add_verified  # noqa: E402
 class Tests(unittest.TestCase):
  def setUp(self):
   self.p=core.new_project('Test <board>')
@@ -8,7 +10,7 @@ class Tests(unittest.TestCase):
  def test_candidate_excluded(self):
   core.add_connection(self.p,'R1:1','U1:1','visual','visible candidate');self.assertEqual(core.graph(self.p),{})
  def test_transitive(self):
-  core.add_connection(self.p,'R1:1','U1:1','electrical','checked');core.add_connection(self.p,'U1:1','C1:1','electrical','checked');self.assertEqual(len(next(iter(core.graph(self.p).values()))),3)
+  add_verified(self.p, 'R1:1', 'U1:1');add_verified(self.p, 'U1:1', 'C1:1');self.assertEqual(len(next(iter(core.graph(self.p).values()))),3)
  def test_conflict(self):
   self.test_transitive();core.add_connection(self.p,'C1:1','R1:1','rejected','conflict');self.assertRaises(ValueError,core.graph,self.p)
  def test_export(self):

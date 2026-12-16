@@ -68,7 +68,12 @@ def _cloud():
         return f'settings unreadable: {e}'
     sdk = 'Anthropic SDK installed' if cloud._have_sdk() else 'Anthropic SDK not installed (pip install -r requirements-cloud.txt)'
     store = 'OS credential store available' if cloud.keyring_backend() else 'no OS credential store (keyring not installed or no backend)'
-    cap = f"monthly cap ${s['monthly_cap_usd']:.2f}, spent ${cloud.spent_this_month(s):.4f}" if s['monthly_cap_usd'] > 0 else 'disabled (no monthly cap set)'
+    try:
+        spent = f"spent or reserved ${cloud.spent_this_month(s):.4f}"
+    except ValueError as e:
+        spent = f'LEDGER CORRUPTED, sending blocked ({e})'
+    cap = (f"monthly cap ${s['monthly_cap_usd']:.2f} (local estimate, not a provider limit), {spent}"
+           if s['monthly_cap_usd'] > 0 else 'disabled (no monthly cap set)')
     return f'{cap}; {sdk}; {store}'
 
 

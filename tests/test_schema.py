@@ -2,6 +2,8 @@ import json, tempfile, unittest
 from pathlib import Path
 from PIL import Image
 from pcb_studio import core
+import sys as _sys; _sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))  # noqa: E702
+from _verify import verify, add_verified  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -16,7 +18,8 @@ class SchemaTests(unittest.TestCase):
         p = core.validate(json.loads((ROOT / 'tests' / 'fixtures' / 'v1_project.json').read_text(encoding='utf-8')))
         self.assertEqual(p['version'], core.SCHEMA_VERSION)
         self.assertTrue(all(e['source'] == 'manual' and e['id'] for e in p['connections']))
-        self.assertEqual([a['detail'] for a in p['audit'] if a['action'] == 'migrate'], ['schema 1 -> 2', 'schema 2 -> 3', 'schema 3 -> 4', 'schema 4 -> 5', 'schema 5 -> 6', 'schema 6 -> 7'])
+        self.assertEqual([a['detail'] for a in p['audit'] if a['action'] == 'migrate'], ['schema 1 -> 2', 'schema 2 -> 3', 'schema 3 -> 4', 'schema 4 -> 5', 'schema 5 -> 6', 'schema 6 -> 7',
+                          'schema 7 -> 8 (verified links without a structured verification record will be quarantined for re-verification)'])
         self.assertEqual(p['view']['back'], {'rotation': 0, 'mirror': False})
         with tempfile.TemporaryDirectory() as d:
             core.save(p, d)
@@ -32,7 +35,7 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(core.graph(self.p), {})
         # A human may promote it explicitly with evidence; this is recorded.
         self.assertRaises(ValueError, core.set_connection_state, self.p, cid, 'electrical', ' ')
-        core.set_connection_state(self.p, cid, 'electrical', '0.1 ohm unpowered, trace inspected under microscope')
+        verify(self.p, cid)
         self.assertEqual(len(core.graph(self.p)), 1)
         e = core.find_connection(self.p, cid)
         self.assertEqual(e['history'][0]['from'], 'visual')
@@ -45,7 +48,7 @@ class SchemaTests(unittest.TestCase):
 
     def test_unknown_state_is_kept_separate(self):
         core.add_connection(self.p, 'R1:1', 'U1:1', 'unknown', 'reading unstable, board not discharged')
-        core.add_connection(self.p, 'R1:2', 'U1:2', 'electrical', 'checked')
+        add_verified(self.p, 'R1:2', 'U1:2')
         r = core.connectivity_report(self.p)
         self.assertEqual(len(r['verified_nets']), 1)
         self.assertEqual(len(r['candidates_and_unknowns']['unknown']), 1)
@@ -76,7 +79,7 @@ class SchemaTests(unittest.TestCase):
         self.assertRaises(ValueError, core.validate, self.p)
 
     def test_export_refuses_overwrite_and_reports_classes(self):
-        core.add_connection(self.p, 'R1:1', 'U1:1', 'electrical', 'checked')
+        add_verified(self.p, 'R1:1', 'U1:1')
         core.add_connection(self.p, 'R1:2', 'C1:1', 'inferred', 'topology guess')
         with tempfile.TemporaryDirectory() as d:
             core.export(self.p, d)

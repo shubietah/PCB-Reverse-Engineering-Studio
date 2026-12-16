@@ -27,6 +27,7 @@ def _sections(p, a):
         S.append(('Coverage', 'table', (['Measure', 'Value'], [
             ['Pins on verified nets', f"{c['resolved']} of {c['endpoints']} ({c['resolved_pct']}%)"],
             *[[f'Records: {core.STATE_LABELS[k]}', v] for k, v in c['records_by_state'].items()],
+            ['Records: quarantined (re-verify)', c.get('quarantined', 0)],
             ['Identities confirmed / candidate / unidentified', f"{c['identities']['confirmed']} / {c['identities']['candidate']} / {c['identities']['unidentified']}"],
             ['AI proposals pending review (not used)', c['pending_ai_proposals']]])))
         S.append(('Verified nets', 'table', (['Net', 'Members', 'Class (from pin names)'],
@@ -42,7 +43,7 @@ def _sections(p, a):
         S.append(('Block hypotheses', 'table', (['Hypothesis', 'Parts', 'Evidence', 'Assumptions', 'Confirming check'], bl or [['—', '', 'none', '', '']])))
         S.append(('Engineering rule check', 'table', (['Severity', 'Finding', 'Items'],
                                                       [[i['severity'], i['message'], ', '.join(i['items'])] for i in a['erc']] or [['—', 'no findings (does not prove completeness)', '']])))
-    unv = [[e['a'], e['b'], core.STATE_LABELS[e['state']], e['source'], e['evidence']] for e in p['connections'] if e['state'] != 'electrical']
+    unv = [[e['a'], e['b'], core.state_label(e), e['source'], e['evidence']] for e in p['connections'] if not core.is_verified(e)]
     S.append(('Unverified and rejected records (not used for nets)', 'table', (['A', 'B', 'Class', 'Source', 'Evidence'], unv or [['—', '', 'none', '', '']])))
     ms = [[m['a'], m['b'], m['mode'], f"{m['value']} {m['unit']}", m['power_state'], m['instrument'], m['conditions']] for m in p['measurements']]
     S.append(('Measurements', 'table', (['A', 'B', 'Mode', 'Reading', 'Power', 'Instrument', 'Conditions'], ms or [['—', '', '', '', '', '', '']])))

@@ -56,7 +56,11 @@
     if (!token) { $('#tokenwarn').hidden = false; return; }
     try { info = await api('info'); } catch (e) { $('#tokenwarn').hidden = false; status(e.message, true); return; }
     $('#ver').textContent = info.version + ' • API ' + info.api;
-    for (const s of $$('select.states')) for (const [k, v] of Object.entries(info.states)) s.append(el('option', { value: k }, v));
+    for (const s of $$('select.states')) for (const [k, v] of Object.entries(info.states)) {
+      // A new link is always a candidate first; verification happens through "Change…" with evidence.
+      if (s.closest('#addconn') && k === 'electrical') continue;
+      s.append(el('option', { value: k }, v));
+    }
     for (const m of info.measurement_modes) $('#modes').append(el('option', { value: m }, m));
     for (const m of info.power_states) $('#powers').append(el('option', { value: m }, m));
     $('#addconn').state.value = 'visual';
@@ -116,13 +120,16 @@
       if (proj.endpoints.includes(v)) s.value = v;
     }
   }
-  function pill(state) { return el('span', { class: 'pill ' + state }, info.states[state]); }
+  function pill(state, e) {
+    if (e && state === 'electrical' && e.quarantine) return el('span', { class: 'pill quarantined', title: e.quarantine.reason }, info.quarantined);
+    return el('span', { class: 'pill ' + state }, info.states[state]);
+  }
   function renderConns() {
     endpointSelects();
     const tb = $('#conns'); tb.replaceChildren();
     for (const e of proj.connections) {
       const tr = el('tr', { class: e.id === selected ? 'sel' : '' },
-        el('td', {}, e.a), el('td', {}, e.b), el('td', {}, pill(e.state)), el('td', {}, e.source), el('td', {}, e.evidence),
+        el('td', {}, e.a), el('td', {}, e.b), el('td', {}, pill(e.state, e)), el('td', {}, e.source), el('td', {}, e.evidence),
         el('td', {}, el('button', { type: 'button', onclick: () => openReclass(e) }, 'Change…'), ' ',
           el('button', { type: 'button', onclick: () => { if (confirm(`Delete connection ${e.a} – ${e.b}? It stays in the audit trail.`)) act('delete_connection', { id: e.id }); } }, 'Delete')));
       tr.addEventListener('click', (ev) => { if (ev.target.tagName !== 'BUTTON') { selected = e.id; render(); } });
@@ -131,19 +138,25 @@
   }
   function openReclass(e) {
     const f = $('#reclass'); f.hidden = false; f.cid.value = e.id; f.state.value = e.state; f.evidence.value = '';
+    f.reference.value = ''; f.exception.value = ''; f.path_inspected.checked = false;
     $('#reclass-name').textContent = e.a + ' – ' + e.b;
     const ms = f.measurement_ids; ms.replaceChildren();
     for (const m of proj.measurements) {
-      if (new Set([m.a, m.b]).size === 2 && [m.a, m.b].includes(e.a) && [m.a, m.b].includes(e.b))
+      if (!m.retracted && new Set([m.a, m.b]).size === 2 && [m.a, m.b].includes(e.a) && [m.a, m.b].includes(e.b))
         ms.append(el('option', { value: m.id }, `${m.mode} ${m.value} ${m.unit} [${m.power_state}]`));
     }
     f.evidence.focus();
   }
   function renderMeas() {
     const tb = $('#meas'); tb.replaceChildren();
-    for (const m of proj.measurements)
-      tb.append(el('tr', {}, el('td', {}, m.a), el('td', {}, m.b), el('td', {}, m.mode), el('td', {}, `${m.value} ${m.unit}`),
-        el('td', {}, m.power_state), el('td', {}, m.conditions)));
+    for (const m of proj.measurements) {
+      const cell = el('td', {}, m.retracted ? 'retracted: ' + m.retracted.reason : el('button', { type: 'button', onclick: () => {
+        const reason = prompt(`Retract reading ${m.a} – ${m.b} (${m.value} ${m.unit})? Give the reason (it stays in the record):`);
+        if (reason) act('retract_measurement', { id: m.id, reason });
+      } }, 'Retract…'));
+      tb.append(el('tr', { class: m.retracted ? 'retracted' : '' }, el('td', {}, m.a), el('td', {}, m.b), el('td', {}, m.mode), el('td', {}, `${m.value} ${m.unit}`),
+        el('td', {}, m.power_state), el('td', {}, m.conditions), cell));
+    }
   }
   function describe(p) { return p.description + (p.evidence ? ' — ' + p.evidence : ''); }
   function renderProps() {
@@ -177,13 +190,18 @@
   });
   $('#addconn').addEventListener('submit', async (ev) => {
     ev.preventDefault(); const f = ev.target;
-    if (f.state.value === 'electrical' && !confirm('Record as VERIFIED? Only do this if you measured continuity with the board unpowered.')) return;
     if (await act('add_connection', { a: f.a.value, b: f.b.value, state: f.state.value, evidence: f.evidence.value })) f.evidence.value = '';
   });
   $('#reclass').addEventListener('submit', async (ev) => {
     ev.preventDefault(); const f = ev.target;
     const ids = Array.from(f.measurement_ids.selectedOptions).map((o) => o.value);
-    if (await act('set_connection_state', { id: f.cid.value, state: f.state.value, evidence: f.evidence.value, measurement_ids: ids })) f.hidden = true;
+    const args = { id: f.cid.value, state: f.state.value, evidence: f.evidence.value, measurement_ids: ids };
+    if (f.state.value === 'electrical') {
+      Object.assign(args, { reviewer: f.reviewer.value, evidence_type: f.evidence_type.value, reference: f.reference.value,
+        exception: f.exception.value, path_inspected: f.path_inspected.checked });
+      if (!confirm('Record as VERIFIED electrical connectivity? The evidence is checked against the verification policy.')) return;
+    }
+    if (await act('set_connection_state', args)) f.hidden = true;
   });
   $('#reclass-cancel').addEventListener('click', () => { $('#reclass').hidden = true; });
   $('#addmeas').addEventListener('submit', async (ev) => {
