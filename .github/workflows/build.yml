@@ -27,6 +27,11 @@ jobs:
           mv dist /tmp/first-dist && rm -rf build
           python packaging/build.py
           diff /tmp/first.sums dist/SHA256SUMS && echo "Second build is byte-identical"
+      - name: Software bill of materials (CycloneDX) of the build environment
+        run: |
+          python -m pip freeze --all > dist/build-environment-linux.txt
+          python -m venv /tmp/sbom && /tmp/sbom/bin/pip install -q cyclonedx-bom==9.0.2
+          /tmp/sbom/bin/cyclonedx-py requirements dist/build-environment-linux.txt --of JSON -o dist/sbom-linux.cdx.json
       - uses: actions/upload-artifact@v4
         with:
           name: linux-packages
@@ -34,12 +39,14 @@ jobs:
             dist/*.deb
             dist/*.tar.gz
             dist/SHA256SUMS
+            dist/sbom-linux.cdx.json
+            dist/build-environment-linux.txt
   linux-install-test:
     needs: linux
     strategy:
       fail-fast: false
       matrix:
-        image: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12']
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12', 'debian:13']
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}   # clean system: no Python, no build tools
     steps:
@@ -63,15 +70,28 @@ jobs:
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
       - run: python packaging/build.py
+      - name: Software bill of materials (CycloneDX) of the build environment
+        run: |
+          python -m pip freeze --all > dist/build-environment-windows.txt
+          python -m venv "$env:RUNNER_TEMP\sbom"
+          & "$env:RUNNER_TEMP\sbom\Scripts\pip.exe" install -q cyclonedx-bom==9.0.2
+          & "$env:RUNNER_TEMP\sbom\Scripts\cyclonedx-py.exe" requirements dist/build-environment-windows.txt --of JSON -o dist/sbom-windows.cdx.json
+        shell: pwsh
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
           path: |
             dist/*.exe
             dist/SHA256SUMS
+            dist/sbom-windows.cdx.json
+            dist/build-environment-windows.txt
   windows-install-test:
     needs: windows
-    runs-on: windows-latest   # fresh VM; the installed app does not use the runner's Python
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}   # fresh VM; the installed app does not use the runner's Python
     steps:
       - uses: actions/download-artifact@v4
         with: {name: windows-installer}
@@ -100,10 +120,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: {path: dist, merge-multiple: false}
-      - name: Combined checksums and draft release (publish manually after review)
+      - name: Combined checksums and draft PRE-release (publish manually after review)
+        # Always a draft AND a pre-release: CI never publishes a stable release. Real-board validation
+        # (docs/VALIDATION_PLAN.md) has not been done, so the owner decides what to publish and how to label it.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist && cat */SHA256SUMS > SHA256SUMS && find . -name SHA256SUMS -path './*/*' -delete
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" \
-            --notes "Draft created by CI. Review TEST_RESULTS.txt and the install-test jobs before publishing." */* SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --prerelease --title "$GITHUB_REF_NAME (alpha, unvalidated on real boards)" \
+            --notes "Draft pre-release created by CI. Review TEST_RESULTS.txt, docs/reports and the install-test jobs before publishing. Not validated on real boards." */* SHA256SUMS

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shubietah/PCB-Reverse-Engineering-Studio/docs/schemas/real-board-fixture.schema.json",
+  "title": "PCB Studio real-board validation fixture (fixture.json)",
+  "description": "Metadata for one physical board prepared for validation. Ground truth must be independent of Studio (authorized CAD or measurements made without Studio). Checked by pcb_studio/fixtures.py; see docs/VALIDATION_PLAN.md.",
+  "type": "object",
+  "required": ["format", "id", "family", "category", "split", "board", "authorization", "photos", "truth"],
+  "properties": {
+    "format": {"const": "pcb-studio-real-board-fixture/1"},
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,80}$"},
+    "family": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,80}$", "description": "Same design/revision family; a family never spans splits."},
+    "category": {"enum": ["simple-2-layer", "ecu", "laptop", "mobile", "industrial", "other"]},
+    "split": {"enum": ["train", "val", "test"]},
+    "board": {
+      "type": "object", "required": ["name", "revision"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1}, "revision": {"type": "string", "minLength": 1},
+        "layers": {"type": ["integer", "null"], "minimum": 1}, "size_mm": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+        "condition": {"type": "string", "description": "e.g. new, used, conformal coating, rework visible"}
+      }
+    },
+    "authorization": {
+      "type": "object", "required": ["owner", "statement", "licence", "shareable"],
+      "properties": {"owner": {"type": "string", "minLength": 1}, "statement": {"type": "string", "minLength": 1},
+                     "licence": {"type": "string", "minLength": 1}, "shareable": {"type": "boolean"}}
+    },
+    "photos": {
+      "type": "array", "minItems": 2,
+      "items": {
+        "type": "object", "required": ["file", "side", "sha256", "width", "height"],
+        "properties": {
+          "file": {"type": "string"}, "side": {"enum": ["front", "back", "detail"]}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1},
+          "camera": {"type": "string"}, "lens": {"type": "string"}, "lighting": {"type": "string"},
+          "scale_reference": {"type": "string", "description": "e.g. ruler in frame, caliper-measured hole spacing 45.00 mm"},
+          "notes": {"type": "string"}
+        }
+      }
+    },
+    "truth": {
+      "type": "object", "required": ["source", "netlist", "netlist_sha256", "components", "components_sha256", "prepared_by", "reviewed_by", "date", "partially_observable"],
+      "properties": {
+        "source": {"enum": ["authorized-cad", "independent-measurement", "both"]},
+        "netlist": {"type": "string", "description": "KiCad .net (s-expression/XML) or JSON {net: [REF:PIN]}"},
+        "netlist_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "components": {"type": "string", "description": "JSON list of {ref, kind, marking, package, side, pins: {pin: [x_px, y_px] | null}, bbox_px}"},
+        "components_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "prepared_by": {"type": "string"}, "reviewed_by": {"type": "string"}, "date": {"type": "string"},
+        "partially_observable": {"type": "boolean"}, "coverage_note": {"type": "string"},
+        "measurements": {"type": "string", "description": "optional CSV of the continuity checks used to build measured truth"}
+      }
+    },
+    "landmarks": {
+      "type": "array",
+      "items": {"type": "object", "required": ["label"], "properties": {"label": {"type": "string"},
+        "front_px": {"type": "array", "items": {"type": "number"}}, "back_px": {"type": "array", "items": {"type": "number"}},
+        "mm": {"type": "array", "items": {"type": "number"}}}}
+    }
+  }
+}

@@ -1,2 +1,4 @@
 # Security
 Alpha software: use trusted local files; keep confidential projects and keys outside Git. Essential processing is offline. The local AI adapter uses loopback only; verify the Ollama model is local. Manual external handover requires user review. Do not use output as a safety-certified or production-ready design. Report security vulnerabilities privately to the repository owner, using GitHub private vulnerability reporting if enabled. Do not post secrets or exploit details publicly. No guaranteed support SLA.
+
+Integrity notes (v0.12): the project audit trail and verification records are an audit log, not tamper-proof certification; hand edits that break the evidence chain are detected or quarantined on load. The cloud spending cap is a local estimate; also set a spending limit with the provider. Report suspected bypasses of the verification gate, project locking or cloud consent as security issues.

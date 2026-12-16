@@ -1,6 +1,84 @@
 PCB Reverse Engineering Studio — test record
 ============================================
 
+## v0.12.0 Alpha (engineering integrity, findings F01–F07) — 2026-12-16
+Environment: Ubuntu 24.04 container, Python 3.12.3, Tk 8.6, OpenCV 4.14.0, NumPy 2.5.5, Pillow 12.3.0, Tesseract 5.3.4, KiCad 7.0.11 (kicad-cli), Xvfb.
+Baseline before any change (main 6baf0a3, v0.11.0): 138 tests, 138 PASS, 0 skipped.
+
+Reproduction of the assessment's findings on the baseline (script kept in the implementation report; regression versions in tests/test_v012_integrity.py):
+REPRODUCED       F01a verified with prose only, no measurement
+REPRODUCED       F01b 4.7 kOhm reading accepted as verified
+REPRODUCED       F01c diode-mode reading accepted as verified
+REPRODUCED       F01d resistance reading in volts accepted
+REPRODUCED       F01e transitive merge despite an open (1 MOhm) reading between members
+REPRODUCED       F02a unlocated pins written with fabricated positions
+REPRODUCED       F02b BRD import renumbers original pins A1,B2,7
+REPRODUCED       F02c export drops the boardview omission notes (C1 back side omitted)
+REPRODUCED       F03a dangling measurement reference accepted on load
+REPRODUCED       F03b AI record with broken history chain accepted as verified
+REPRODUCED       F03c duplicate measurement ids accepted
+REPRODUCED       F04a question text mutated after preview still sent
+REPRODUCED       F04b model mutated after preview still sent
+REPRODUCED       F06a NaN price bypasses the spending cap
+REPRODUCED       F06b caller-edited worst-case cost bypasses the cap
+REPRODUCED       F06c two senders with their own settings copies lose a ledger entry
+REPRODUCED       F05 core.save has no compare-and-swap: second writer silently drops R2
+Additional baseline measurement: 4 synchronized processes x 8 load-modify-save cycles without compare-and-swap kept 8 of 32 updates.
+
+Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v
+Result: 174 tests, all PASS, 0 skipped. Run three times in a row: 174/174 each time.
+Existing tests changed (stricter rules, same intent): links are verified through a synthetic fixture reading and a named reviewer instead of prose; the high-resistance ERC warning test became "high resistance refused, exception flagged"; boardview tests use the manifest; the desktop save-conflict test covers the new three-way dialog; the schema-migration test expects the 7 -> 8 step.
+New tests (36):
+test_verification_dialog_enforces_policy_and_retraction_quarantines (test_gui_smoke.GuiSmoke.test_verification_dialog_enforces_policy_and_retraction_quarantines) ... ok
+test_retract_quarantines_and_export_records_revision (test_m9.IntegrityV012.test_retract_quarantines_and_export_records_revision) ... ok
+test_ai_origin_still_needs_full_human_verification (test_v012_integrity.F01VerificationGate.test_ai_origin_still_needs_full_human_verification) ... ok
+test_ambiguous_open_reading_refused_until_retracted (test_v012_integrity.F01VerificationGate.test_ambiguous_open_reading_refused_until_retracted) ... ok
+test_documentation_basis (test_v012_integrity.F01VerificationGate.test_documentation_basis) ... ok
+test_invalid_modes_power_states_and_units (test_v012_integrity.F01VerificationGate.test_invalid_modes_power_states_and_units) ... ok
+test_prose_only_and_direct_creation_refused (test_v012_integrity.F01VerificationGate.test_prose_only_and_direct_creation_refused) ... ok
+test_retracting_support_quarantines_link (test_v012_integrity.F01VerificationGate.test_retracting_support_quarantines_link) ... ok
+test_reviewer_and_path_inspection_required (test_v012_integrity.F01VerificationGate.test_reviewer_and_path_inspection_required) ... ok
+test_thresholds_exception_band_and_tone (test_v012_integrity.F01VerificationGate.test_thresholds_exception_band_and_tone) ... ok
+test_transitive_false_merge_detected (test_v012_integrity.F01VerificationGate.test_transitive_false_merge_detected) ... ok
+test_unit_conversion (test_v012_integrity.F01VerificationGate.test_unit_conversion) ... ok
+test_back_part_needs_registration_and_manifest_records_frame (test_v012_integrity.F02Boardview.test_back_part_needs_registration_and_manifest_records_frame) ... ok
+test_export_bundle_carries_manifest (test_v012_integrity.F02Boardview.test_export_bundle_carries_manifest) ... ok
+test_no_fabricated_positions (test_v012_integrity.F02Boardview.test_no_fabricated_positions) ... ok
+test_original_alphanumeric_nonsequential_pins_round_trip (test_v012_integrity.F02Boardview.test_original_alphanumeric_nonsequential_pins_round_trip) ... ok
+test_forged_or_edited_evidence_quarantined (test_v012_integrity.F03EvidenceHistory.test_forged_or_edited_evidence_quarantined) ... ok
+test_legacy_verified_link_quarantined_not_promoted (test_v012_integrity.F03EvidenceHistory.test_legacy_verified_link_quarantined_not_promoted) ... ok
+test_round_trip_keeps_records (test_v012_integrity.F03EvidenceHistory.test_round_trip_keeps_records) ... ok
+test_structural_corruption_rejected (test_v012_integrity.F03EvidenceHistory.test_structural_corruption_rejected) ... ok
+test_any_change_after_preview_needs_new_consent (test_v012_integrity.F04Consent.test_any_change_after_preview_needs_new_consent) ... ok
+test_compare_and_swap (test_v012_integrity.F05ConcurrentSaves.test_compare_and_swap) ... ok
+test_crash_leftovers_do_not_corrupt (test_v012_integrity.F05ConcurrentSaves.test_crash_leftovers_do_not_corrupt) ... ok
+test_lock_is_cross_process (test_v012_integrity.F05ConcurrentSaves.test_lock_is_cross_process) ... ok
+test_synchronized_writers_lose_nothing (test_v012_integrity.F05ConcurrentSaves.test_synchronized_writers_lose_nothing) ... ok
+test_corrupted_ledger_blocks_sending (test_v012_integrity.F06Ledger.test_corrupted_ledger_blocks_sending) ... ok
+test_edited_estimate_has_no_effect (test_v012_integrity.F06Ledger.test_edited_estimate_has_no_effect) ... ok
+test_non_finite_or_negative_money_refused (test_v012_integrity.F06Ledger.test_non_finite_or_negative_money_refused) ... ok
+test_reservation_reconciliation_failure_and_missing_usage (test_v012_integrity.F06Ledger.test_reservation_reconciliation_failure_and_missing_usage) ... ok
+test_simultaneous_requests_cannot_both_use_the_last_budget (test_v012_integrity.F06Ledger.test_simultaneous_requests_cannot_both_use_the_last_budget) ... ok
+test_stale_settings_copy_cannot_erase_ledger (test_v012_integrity.F06Ledger.test_stale_settings_copy_cannot_erase_ledger) ... ok
+test_audit_catches_false_joins_missing_parts_and_renumbered_pins (test_v012_integrity.F07ExportBundle.test_audit_catches_false_joins_missing_parts_and_renumbered_pins) ... ok
+test_bundle_manifest_checksums_and_revision (test_v012_integrity.F07ExportBundle.test_bundle_manifest_checksums_and_revision) ... ok
+test_kicad_cli_round_trip_with_alphanumeric_pins (test_v012_integrity.F07ExportBundle.test_kicad_cli_round_trip_with_alphanumeric_pins) ... ok
+test_detector_benchmark_labels_synthetic_results (test_v012_integrity.ValidationTooling.test_detector_benchmark_labels_synthetic_results) ... ok
+test_fixture_check_and_score (test_v012_integrity.ValidationTooling.test_fixture_check_and_score) ... ok
+
+Repeated race tests: python -m unittest tests.test_v012_integrity.F05ConcurrentSaves tests.test_v012_integrity.F06Ledger, 5 consecutive runs, all PASS (4 writers x 8 saves: 32/32 kept; 3 senders for one remaining budget: exactly 1 sent, 2 refused).
+Self-test: python -m pcb_studio.cli --selftest -> SELFTEST PASSED (includes the verification gate refusing a prose-only link, the export audit and manifest checksums).
+Frozen build (packaging/build.py, PyInstaller from requirements-build.txt): frozen self-test PASSED, GUI smoke OK (title "PCB Reverse Engineering Studio | 0.12.0 Alpha").
+  pcb-studio_0.12.0_amd64.deb sha256 bd514d700571e79a2177d98e8ab6da5766fba651310b0068b0ceff4a0587c62a (127 MB)
+  pcb-studio-0.12.0-linux-x86_64.tar.gz sha256 25b3b80ef4a2ef173b3b6cafa4bd9c6da800fe0f4e2d6c6cfe831bc9feb98363 (123 MB)
+  dpkg -i, then `pcb-studio-cli --version` (0.12.0) and `--selftest` in an empty environment: PASSED; `pcb-studio --gui-smoke 2` under Xvfb: ok; dpkg -r removed /opt/pcb-studio.
+Browser check (Playwright Chromium, headless) of the edited web UI on a copy of the demo board: "verified" not offered when adding a link; verifying without reviewer/inspection refused with the reason shown (HTTP 400, the only console error); with them, net N002 R1:1-U1:2 created; retracting the reading turned the link into a quarantined pill.
+Detector baseline (scripts/benchmark_detection.py, held-out SYNTHETIC seeds 1000-1039; docs/benchmarks/detector-baseline-synthetic-v0.12.json):
+  IoU 0.5: precision 0.7914, recall 0.8283, F1 0.8094 (TP 497, FP 131, FN 103); IoU 0.75: precision 0.6688, recall 0.7000.
+  Recall by class at IoU 0.5: ic 0.777 (148), passive 0.8451 (452). Latency 0.030 s mean / 0.038 s p95 per 1200x800 image. Peak Python/NumPy memory 36.7 MB.
+  These are synthetic results and are NOT real-world accuracy.
+Not run here (blocked or out of scope): OpenBoardView (GUI application, not available in the container), Windows tests (run by CI), live Ollama and live cloud providers (no keys, by design), real boards (none supplied yet; see docs/VALIDATION_PLAN.md).
+
 ## v0.11.0 Alpha (M9 local-only web UI) — 2026-12-11
 Environment: as v0.10.0.
 Command: PCB_STUDIO_REQUIRE_GUI=1 PCB_STUDIO_REQUIRE_KICAD=1 xvfb-run -a python -m unittest discover -s tests -v

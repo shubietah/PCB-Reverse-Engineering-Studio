@@ -1,0 +1,100 @@
+{
+  "benchmark": "pcb-studio-detector-baseline/1",
+  "detector": "classical-baseline-v1",
+  "params": "built-in defaults",
+  "source": {
+    "kind": "synthetic",
+    "seeds": "1000-1039",
+    "boards": 40,
+    "notice": "SYNTHETIC boards only. These numbers are NOT real-world accuracy."
+  },
+  "environment": {
+    "studio": "0.11.0",
+    "python": "3.12.3",
+    "platform": "Linux-6.18.44-fc-v2641-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "processor": "x86_64",
+    "cv2": "4.14.0",
+    "numpy": "2.5.5",
+    "PIL": "12.3.0",
+    "git_commit": "2e25174a10f1c5a0021809fd5c226d17e64a99aa"
+  },
+  "results": {
+    "images": 40,
+    "at_iou_0.5": {
+      "tp": 497,
+      "fp": 131,
+      "fn": 103,
+      "precision": 0.7914,
+      "recall": 0.8283,
+      "f1": 0.8094
+    },
+    "at_iou_0.75": {
+      "tp": 420,
+      "fp": 208,
+      "fn": 180,
+      "precision": 0.6688,
+      "recall": 0.7,
+      "f1": 0.684
+    },
+    "recall_by_class_iou_0.5": {
+      "ic": {
+        "truth": 148,
+        "recall": 0.777
+      },
+      "passive": {
+        "truth": 452,
+        "recall": 0.8451
+      }
+    },
+    "precision_by_class": "not defined: the baseline proposes class-agnostic boxes",
+    "score_calibration_iou_0.5": [
+      {
+        "score_band": [
+          0.0,
+          0.2
+        ],
+        "proposals": 0,
+        "precision": null
+      },
+      {
+        "score_band": [
+          0.2,
+          0.4
+        ],
+        "proposals": 0,
+        "precision": null
+      },
+      {
+        "score_band": [
+          0.4,
+          0.6
+        ],
+        "proposals": 0,
+        "precision": null
+      },
+      {
+        "score_band": [
+          0.6,
+          0.8
+        ],
+        "proposals": 34,
+        "precision": 0.4706
+      },
+      {
+        "score_band": [
+          0.8,
+          1.0
+        ],
+        "proposals": 594,
+        "precision": 0.8098
+      }
+    ],
+    "latency_s": {
+      "mean": 0.03,
+      "p95": 0.0378
+    },
+    "peak_python_numpy_memory_mb": 36.7,
+    "memory_note": "tracemalloc covers Python and NumPy allocations, not OpenCV-internal buffers"
+  }
+}
